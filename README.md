@@ -8,9 +8,11 @@ Predicting building heights from a single RGB satellite image, and showing the r
 
 *A Jacksonville tile that was not in the training set. The building outlines come from the dataset's reference footprints; the heights are predicted by the model.*
 
+**[Open the 3D demo](https://sreedasa.github.io/satellite_vision/)**: three DFC2019 test tiles in the browser, with the sun and water sliders. No install needed.
+
 Height maps of cities usually come from stereo image pairs or LiDAR. I wanted to see how far a single image gets you. The project fine-tunes Depth Anything V2-Small [5] to predict height above ground for every pixel, takes the median height inside each building footprint, and extrudes the footprints into simple block models (LoD1). A CesiumJS viewer shows them with a sun-position slider for shadows and a water-level slider.
 
-**Status (6 Dec 2026).** Training and evaluation run on both datasets below, and the API and viewer work for benchmark tiles. Still to do: a study of how much DFC2019's split inflates scores, a Jacksonville → Omaha transfer test, resampling of uploaded images, an ONNX build and a hosted demo.
+**Status (6 Dec 2026).** Training and evaluation run on both datasets below, and the API and viewer work for benchmark tiles. Still to do: a study of how much DFC2019's split inflates scores, a Jacksonville → Omaha transfer test, resampling of uploaded images, an ONNX build and a hosted API for uploaded images.
 
 ## What it can tell you
 
