@@ -444,3 +444,34 @@ Full review of code, data assumptions and decisions. Checks were run on data, no
 The scripts now share one `load_run` helper (`sat2city.infer`) instead of each loading the checkpoint itself.
 
 **Remaining in Phase 3:** leakage model B (`p3_leak_b`) and Jacksonville → Omaha (`p3_dfc19_jax2oma`) runs, then gate G2.
+
+## 2026-12-30 · Phase 3: leakage study, Jacksonville → Omaha, gate G2
+
+**Leakage (`p3_leak_b` vs `p2d_dfc19_tile`, same 205 test views, 10,412 buildings)**
+
+| | RMSE | B-RMSE | bld MAE | floor ±1 | 10–30 m MAE | 30 m+ MAE (n 21) |
+|---|---|---|---|---|---|---|
+| A, locations unseen | 3.19 | 7.16 | 1.61 | 0.951 | 5.59 | 18.6 |
+| B, 200 other views of them in training | 2.88 | 6.51 | 1.42 | 0.957 | 5.19 | 17.0 |
+
+- Gap in B-RMSE: −0.65 m (−9%), above the 0.15 m threshold set in the audit, so it counts as a real effect. Bootstrap over locations: 95% interval −0.91 to −0.27 m. B is better at 13 of 13 locations with buildings (OMA_144 has none).
+- JAX_164 (downtown) dominates the absolute error: 14.5 → 13.3 m.
+- On the validation tiles, which neither model saw, B's best selection score is 2% better (9.59 vs 9.78), against 9% on the test locations. So most of the gain looks specific to the test locations, but a small part may be B simply being a slightly better run.
+- One seed per model. The interval covers locations, not training noise.
+- Leakage doesn't show that the published 2.45 / 2.60 m come from a leaky split. The paper doesn't say how it split, and its encoder is larger.
+
+**Jacksonville → Omaha.** The run's own test sample (150 views of all Omaha tiles) gives RMSE 4.17, B-RMSE 8.99, bld MAE 1.94, but includes tiles the two-city model trained on. Like for like on the 261 Omaha views of the tile test (`tile_oma`):
+
+| Trained on | RMSE | B-RMSE | bld MAE | bias | floor ±1 |
+|---|---|---|---|---|---|
+| JAX + OMA (1,997 views) | 1.90 | 2.50 | 1.19 | −0.17 | 0.981 |
+| JAX only (851 views) | 2.33 | 3.04 | 1.61 | −0.75 | 0.960 |
+
+A moderate drop (+36% per-building MAE), mixed with a smaller training set. No building over 30 m in these tiles. On the wider Omaha sample the 19 towers are missed badly (30 m+ bias −36.6 m).
+
+**Gate G2: are per-building heights trustworthy? Pass, with limits.** No numeric threshold was fixed beforehand, so this is a judgement.
+- The fallback (height-field mesh) was meant for misaligned roofs and footprints. The shift check removes only 1% of building error on DFC19 and 7% on DFC23, so block models stay.
+- Good enough for buildings under 30 m in cities like the training data: 86% within one floor on DFC23.
+- Not good enough for towers in DFC19, or for unfamiliar cities without calibration (New Delhi 5.8 m, 4.2 m after scaling).
+
+**Phase 3 experiments are done.** Next is Phase 4: ONNX export, upload resampling, hosted demo.

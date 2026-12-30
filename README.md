@@ -12,7 +12,7 @@ Predicting building heights from a single RGB satellite image, and showing the r
 
 Height maps of cities usually come from stereo image pairs or LiDAR. I wanted to see how far a single image gets you. The project fine-tunes Depth Anything V2-Small [5] to predict height above ground for every pixel, takes the median height inside each building footprint, and extrudes the footprints into simple block models (LoD1). A CesiumJS viewer shows them with a sun-position slider for shadows and a water-level slider.
 
-**Status (30 Dec 2026).** Training and evaluation run on both datasets below, and the API and viewer work for benchmark tiles. Still to do: a study of how much DFC2019's split inflates scores, a Jacksonville → Omaha transfer test, resampling of uploaded images, an ONNX build and a hosted API for uploaded images.
+**Status (30 Dec 2026).** Training and evaluation run on both datasets below, and the API and viewer work for benchmark tiles. The split-leakage study and the city and dataset transfer tests are done. Still to do: resampling of uploaded images, an ONNX build and a hosted API for uploaded images.
 
 ## What it can tell you
 
@@ -25,7 +25,7 @@ For a benchmark tile (uploaded imagery comes with caveats, see [Limitations](#li
 
 ## Results
 
-Every test set is spatially separate from training.
+Every test set is spatially separate from training, except model B in the leakage study, which breaks that rule on purpose.
 
 <details>
 <summary>Terms used in the tables</summary>
@@ -74,7 +74,29 @@ Split by tile, so all views of a test location are held out together.
 | U-Net, ResNet-34 | 3.52 | 8.03 | 1.89 |
 | **Depth Anything V2-S, config D** | **3.18** | **7.12** | **1.62** |
 
-For comparison, Depth2Elevation [6] reports 2.60 m RMSE for a direct Depth Anything fine-tune and 2.45 m for their method, both with the larger ViT-B encoder. Their paper splits the 2,783 images 2,226 / 557 but doesn't say whether the split is by location. DFC2019 has around 24 images of each location, taken on different dates and from different angles. If the split is by image, the same places appear in both train and test, and the two sets of numbers can't be compared directly. I'm measuring that effect myself by training the same model on a tile split and on a split that deliberately shares locations (`configs/splits/dfc19_leak_*.json`).
+For comparison, Depth2Elevation [6] reports 2.60 m RMSE for a direct Depth Anything fine-tune and 2.45 m for their method, both with the larger ViT-B encoder. Their paper splits the 2,783 images 2,226 / 557 but doesn't say whether the split is by location. DFC2019 has around 24 images of each location, taken on different dates and from different angles. If the split is by image, the same places appear in both train and test, and the two sets of numbers can't be compared directly. The next section measures how much that matters.
+
+### How much does seeing the test locations help?
+
+Two config D models, each trained on 1,997 DFC2019 images and scored on the same 205 test images of 14 locations. Model A never saw those locations. For model B, 200 of the training images were swapped for *other* images of them.
+
+| | RMSE (m) | Building-pixel RMSE (m) | Per-building MAE (m) |
+|---|---|---|---|
+| A: test locations unseen | 3.19 | 7.16 | 1.61 |
+| B: other views of them in training | 2.88 | 6.51 | 1.42 |
+
+B is better at all 13 locations that contain buildings. Resampling locations gives a 95% interval of 0.27 to 0.91 m for the building-pixel gap. That covers the choice of locations, not training randomness: each model was trained once. So an image-level split of DFC2019 would make a model look better than it is on new places. `scripts/leakage_compare.py` reproduces the comparison.
+
+### Jacksonville to Omaha
+
+Both models are scored on the same 261 Omaha test images (13,759 buildings), from locations neither has seen.
+
+| Trained on | Building-pixel RMSE (m) | Per-building MAE (m) | Floors within ±1 |
+|---|---|---|---|
+| Jacksonville and Omaha (1,997 images) | 2.50 | 1.19 | 98% |
+| Jacksonville only (851 images) | 3.04 | 1.61 | 96% |
+
+The second model also had less than half the training images, so the gap isn't purely about the city. These test tiles are nearly all low houses, with no building over 30 m.
 
 ### Training on one dataset, testing on the other
 
@@ -161,7 +183,7 @@ python -m http.server 8765 --directory web
 
 Without `?api=`, `web/index.html` loads the static DFC2019 demo in `web/demo/`.
 
-Analysis scripts (`calibration_check.py`, `failure_gallery.py`, `check_split_overlap.py`, `cross_dataset_check.py`, `evaluate_run.py`) are listed in [configs/train/p3/README.md](configs/train/p3/README.md).
+Analysis scripts (`calibration_check.py`, `failure_gallery.py`, `check_split_overlap.py`, `cross_dataset_check.py`, `leakage_compare.py`, `evaluate_run.py`) are listed in [configs/train/p3/README.md](configs/train/p3/README.md).
 
 ## Limitations
 

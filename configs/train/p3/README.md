@@ -13,11 +13,16 @@ Run model B (~1.5 h):
 
     scripts\train.cmd --config configs/train/p3/leak.yaml --split leak_b --run-name p3_leak_b
 
+Compare A and B per location, with an interval: `python scripts/leakage_compare.py`
+
 ## Cross-city transfer: Jacksonville → Omaha (~1 h)
 
 Config D trained on Jacksonville only, tested on Omaha:
 
     scripts\train.cmd --config configs/train/p2/d_mse.yaml --dataset dfc19 --split cross_city_jax2oma --run-name p3_dfc19_jax2oma
+
+For a like-for-like comparison, score it and `p2d_dfc19_tile` on the Omaha part of the tile test set:
+`python scripts/evaluate_run.py RUN --split tile_oma --n-test 261`
 
 ## Analysis scripts (no training)
 
