@@ -1,6 +1,6 @@
 # Sat2City3D
 
-[![tests](https://github.com/SreedasA/satellite_vision/actions/workflows/tests.yml/badge.svg)](https://github.com/SreedasA/satellite_vision/actions/workflows/tests.yml)
+[![tests](https://github.com/SreedasA/Sat2City/actions/workflows/tests.yml/badge.svg)](https://github.com/SreedasA/Sat2City/actions/workflows/tests.yml)
 
 Predicting building heights from a single RGB satellite image, and showing the result as a 3D city in the browser.
 
@@ -8,7 +8,7 @@ Predicting building heights from a single RGB satellite image, and showing the r
 
 *A Jacksonville tile that was not in the training set. The building outlines come from the dataset's reference footprints; the heights are predicted by the model.*
 
-**[Open the 3D demo](https://sreedasa.github.io/satellite_vision/)**: three DFC2019 test tiles in the browser, with the sun and water sliders. No install needed.
+**[Open the 3D demo](https://sreedasa.github.io/Sat2City/)**: three DFC2019 test tiles in the browser, with the sun and water sliders. No install needed.
 
 Height maps of cities usually come from stereo image pairs or LiDAR. I wanted to see how far a single image gets you. The project fine-tunes Depth Anything V2-Small [5] to predict height above ground for every pixel, takes the median height inside each building footprint, and extrudes the footprints into simple block models (LoD1). A CesiumJS viewer shows them with a sun-position slider for shadows and a water-level slider.
 
