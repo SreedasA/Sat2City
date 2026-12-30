@@ -2,6 +2,7 @@
 
 Writes web/demo/<tile>.geojson (LoD1 buildings, model heights on reference footprints),
 web/demo/<tile>.png (downscaled image with a transparent 1-px border) and web/demo/index.json.
+Footprints under MIN_AREA are left out: they are scraps of the reference mask, not buildings.
 Only DFC2019 (CC-BY, see docs/DATA.md): DFC2023 imagery stays private until its licence is checked.
 
 Usage: python scripts/export_demo.py --checkpoint S:/sat2city-data/runs/p2d_dfc19_tile/best.pt
@@ -21,6 +22,7 @@ from sat2city.geo.lod1 import instances_to_features, pixel_to_lonlat
 from sat2city.infer import load_model, predict_large
 
 ORIGIN = {"JAX": (-81.6581, 30.3270), "OMA": (-95.9345, 41.2565)}  # same approximate origins as the API
+MIN_AREA = 10.0  # m²
 ATTRIBUTION = "Imagery and reference: DFC2019 / US3D (JHU/APL, IARPA), CC-BY. Le Saux et al. 2019."
 
 
@@ -43,13 +45,13 @@ def main():
         rgb, _, _, labels = bench.load(tile)
         height = predict_large(model, rgb, "cuda")
         origin = ORIGIN[tile[:3]]
-        feats = instances_to_features(labels, height, GSD, origin, min_height=2.0)
+        feats = instances_to_features(labels, height, GSD, origin, min_height=2.0, min_area_m2=MIN_AREA)
         w, n = pixel_to_lonlat(0, 0, *origin, GSD)
         e, s = pixel_to_lonlat(rgb.shape[1], rgb.shape[0], *origin, GSD)
         hs = [f["properties"]["height_m"] for f in feats]
         meta = {"tile": tile, "dataset": "dfc19", "footprints": "reference", "placement": "local",
                 "bounds": [round(float(v), 7) for v in (w, s, e, n)], "image": f"demo/{tile}.png",
-                "buildings": len(feats), "height_median_m": round(float(np.median(hs)), 1) if hs else None,
+                "buildings": len(feats), "min_area_m2": MIN_AREA, "height_median_m": round(float(np.median(hs)), 1) if hs else None,
                 "height_max_m": round(float(max(hs)), 1) if hs else None,
                 "checkpoint": args.checkpoint.replace("\\", "/").split("/")[-2], "attribution": ATTRIBUTION}
         (out_dir / f"{tile}.geojson").write_text(json.dumps({"type": "FeatureCollection", "features": feats, "metadata": meta}))

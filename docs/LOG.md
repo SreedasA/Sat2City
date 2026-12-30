@@ -475,3 +475,12 @@ A moderate drop (+36% per-building MAE), mixed with a smaller training set. No b
 - Not good enough for towers in DFC19, or for unfamiliar cities without calibration (New Delhi 5.8 m, 4.2 m after scaling).
 
 **Phase 3 experiments are done.** Next is Phase 4: ONNX export, upload resampling, hosted demo.
+
+## 2026-12-31 · Demo online, building count fixed
+
+The demo is live at https://sreedasa.github.io/Sat2City/. Checking it showed 177 buildings on a tile with about 15 visible.
+
+- **Cause:** building labels are 8-connected, but `rasterio.features.shapes` traces 4-connected regions, so a building with corner-only joins was exported as several polygons and each was counted. The median height and flood counts in the panel were off for the same reason.
+- **Fix:** one feature per building (`building_shapes` in `geo/lod1.py`, also used by the API and `infer.py`), and the viewer counts by building id. The benchmark metrics work on the labels, so they are unaffected.
+- **Demo only:** footprints under 10 m² are left out as scraps of the reference mask. Counts are now 16, 25 and 68 (were 177, 81 and 113).
+- On narrow screens the panel starts folded and the camera steps back to show the whole tile.

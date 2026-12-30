@@ -28,13 +28,15 @@
     .ramp { display: flex; } .ramp span { flex: 1; text-align: center; padding: 2px 0; color: #1b1b1b; font-variant-numeric: tabular-nums; }
     .flood { display: flex; gap: 10px; align-items: center; } .flood i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 4px; vertical-align: -1px; }
     #attr { color: var(--muted); font-size: 10px; margin-top: 6px; }
+    summary { cursor: pointer; } summary h1 { display: inline; }
+    #panel .sub { margin-top: 2px; } #panel:not([open]) { width: auto; }
     [hidden] { display: none !important; }
   </style>
 </head>
 <body>
 <div id="viewer"></div>
-<div id="panel">
-  <h1>Sat2City3D</h1>
+<details id="panel" open>
+  <summary><h1>Sat2City3D</h1></summary>
   <div class="sub">One satellite image → 3D city</div>
   <div class="row" id="apiRow">
     <select id="dataset" aria-label="Dataset"><option value="dfc23">DFC23</option><option value="dfc19">DFC19</option></select>
@@ -58,8 +60,11 @@
   <div id="msg"></div>
   <div id="note">Heights are model estimates. Flood view is illustrative only, not a hydraulic simulation.</div>
   <div id="attr"></div>
-</div>
+</details>
 <script>
+  // On a phone the panel hides most of the city, so start with it folded.
+  if (window.innerWidth < 600) document.getElementById("panel").open = false;
+
   Cesium.Ion.defaultAccessToken = "";
   const qs = new URLSearchParams(location.search);
   const API = qs.get("api");               // e.g. http://127.0.0.1:8000
@@ -79,10 +84,10 @@
   const RAMP = [[6, "#ece6d8", "<6"], [12, "#ddcca6", "6–12"], [20, "#cfa66c", "12–20"], [35, "#b97a45", "20–35"], [Infinity, "#8e4f2c", "35+"]];
   const ramp = h => Cesium.Color.fromCssColorString(RAMP.find(([lim]) => h < lim)[1]);
   document.getElementById("ramp").innerHTML = RAMP.map(([, c, t]) => `<span style="background:${c}">${t}</span>`).join("");
-  const state = { buildings: [], heights: [], rise: 1, flood: 0, water: null, imagery: null, meta: {} };
+  const state = { buildings: [], heights: [], buildingHeights: [], rise: 1, flood: 0, water: null, imagery: null, meta: {} };
 
   function setStats() {
-    const lvl = state.flood, hs = state.heights;
+    const lvl = state.flood, hs = state.buildingHeights;
     const sub = hs.filter(h => lvl > 0 && h <= lvl).length, part = hs.filter(h => lvl > 0 && h > lvl).length;
     const med = hs.length ? [...hs].sort((a, b) => a - b)[Math.floor(hs.length / 2)] : 0;
     const rows = [["Buildings", hs.length], ["Median height", `${med.toFixed(1)} m`],
@@ -112,6 +117,10 @@
     viewer.dataSources.add(ds);
     state.buildings = ds.entities.values.filter(e => e.polygon);
     state.heights = state.buildings.map(e => e.properties.height_m.getValue());
+    // Cesium makes one entity per polygon; a building with several parts must count once.
+    const byId = new Map(state.buildings.map((e, i) =>
+      [`${e.properties.tile?.getValue() ?? ""}/${e.properties.id.getValue()}`, state.heights[i]]));
+    state.buildingHeights = [...byId.values()];
     for (const e of state.buildings) {
       // CAST_ONLY: buildings shadow the ground; receiving shadows on their own roofs caused stripe artefacts.
       e.polygon.height = 0; e.polygon.outline = false; e.polygon.shadows = Cesium.ShadowMode.CAST_ONLY;
@@ -146,8 +155,10 @@
     el("hour").value = (((10.5 - lon / 15) % 24) + 24) % 24;
     el("hour").oninput();
     applyHeights();
+    // Portrait screens see less sideways, so step back further there.
+    const portrait = Math.max(1, 0.75 * viewer.canvas.clientHeight / viewer.canvas.clientWidth);
     // Frame the whole tile: range ~ 1.1x its diagonal (0 lets Cesium zoom onto the buildings only).
-    const range = b ? 1.1 * Cesium.Cartesian3.distance(Cesium.Cartesian3.fromDegrees(b[0], b[1]), Cesium.Cartesian3.fromDegrees(b[2], b[3])) : 0;
+    const range = b ? 1.1 * portrait * Cesium.Cartesian3.distance(Cesium.Cartesian3.fromDegrees(b[0], b[1]), Cesium.Cartesian3.fromDegrees(b[2], b[3])) : 0;
     await viewer.flyTo(ds, { duration: 0, offset: new Cesium.HeadingPitchRange(Cesium.Math.toRadians(25), Cesium.Math.toRadians(-38), range) });
   }
 
@@ -167,7 +178,8 @@
   async function loadDemo(file) {
     const gj = await (await fetch(file)).json();
     await show(gj);
-    el("msg").textContent = `${gj.metadata.buildings} buildings · unseen test tile · model ${gj.metadata.checkpoint}`;
+    const { buildings, checkpoint, min_area_m2: minArea } = gj.metadata;
+    el("msg").textContent = `${buildings} buildings${minArea ? ` of ${minArea} m² or more` : ""} · unseen test tile · model ${checkpoint}`;
   }
 
   async function loadFromApi() {

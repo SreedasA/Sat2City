@@ -9,12 +9,13 @@ from __future__ import annotations
 
 import json
 import math
+from collections import defaultdict
 from pathlib import Path
 
 import numpy as np
 from rasterio import features
 from shapely.geometry import mapping, shape
-from shapely.ops import transform
+from shapely.ops import transform, unary_union
 
 from sat2city.eval.metrics import per_building_heights
 
@@ -29,6 +30,19 @@ def pixel_to_lonlat(col, row, origin_lon: float, origin_lat: float, gsd: float):
     return lon, lat
 
 
+def building_shapes(labels: np.ndarray, **kwargs):
+    """Yield (id, geometry) once per building.
+
+    Labels are 8-connected but rasterio traces 4-connected regions, so parts that only touch at a
+    corner come out as separate polygons. They are joined here into one MultiPolygon.
+    """
+    parts = defaultdict(list)
+    for geom, value in features.shapes(labels.astype(np.int32), mask=labels > 0, **kwargs):
+        parts[int(value)].append(shape(geom))
+    for bid, polys in parts.items():
+        yield bid, unary_union(polys)
+
+
 def instances_to_features(
     labels: np.ndarray,
     height: np.ndarray,
@@ -38,17 +52,18 @@ def instances_to_features(
     stat: str = "median",
     min_height: float = 2.0,
     simplify_px: float = 1.0,
+    min_area_m2: float = 0.0,
 ) -> list[dict]:
     """One GeoJSON Feature per building with properties {id, height_m, floors, area_m2}."""
+    areas = np.bincount(labels.ravel()) * gsd**2
     heights = per_building_heights(height, labels, valid, stat)
     lon0, lat0 = origin_lonlat
     out = []
-    for geom, value in features.shapes(labels.astype(np.int32), mask=labels > 0):
-        bid = int(value)
+    for bid, geom in building_shapes(labels):
         h = heights.get(bid)
-        if h is None or h < min_height:
+        if h is None or h < min_height or areas[bid] < min_area_m2:
             continue
-        poly = shape(geom).simplify(simplify_px)
+        poly = geom.simplify(simplify_px)
         if poly.is_empty:
             continue
         poly_ll = transform(lambda c, r, z=None: pixel_to_lonlat(c, r, lon0, lat0, gsd), poly)
@@ -59,7 +74,7 @@ def instances_to_features(
                 "id": bid,
                 "height_m": round(h, 2),
                 "floors": max(1, round(h / 3.0)),
-                "area_m2": round(poly.area * gsd * gsd, 1),
+                "area_m2": round(float(areas[bid]), 1),
             },
         })
     return out
@@ -81,12 +96,11 @@ def instances_to_features_geo(
     heights = per_building_heights(height, labels, valid, stat)
     px_area = abs(transform.a * transform.e)
     out = []
-    for geom, value in features.shapes(labels.astype(np.int32), mask=labels > 0, transform=transform):
-        bid = int(value)
+    for bid, geom in building_shapes(labels, transform=transform):
         h = heights.get(bid)
         if h is None or h < min_height:
             continue
-        poly = shape(geom).simplify(simplify_m)
+        poly = geom.simplify(simplify_m)
         if poly.is_empty:
             continue
         out.append({
