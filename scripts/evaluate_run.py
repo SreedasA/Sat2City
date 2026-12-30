@@ -10,11 +10,9 @@ Usage: python scripts/evaluate_run.py RUN_NAME [--checkpoint best|last] [--split
 import argparse
 import json
 
-import torch
-
 from sat2city.config import load_paths
 from sat2city.eval.benchmark import evaluate_model, load_split, make_bench, sample_ids
-from sat2city.models import build_model
+from sat2city.infer import load_run
 
 
 def main():
@@ -27,19 +25,14 @@ def main():
     args = ap.parse_args()
 
     paths = load_paths()
-    run_dir = paths["data_root"] / "runs" / args.run
-    cfg = json.loads((run_dir / "config.json").read_text())
-    model = build_model(cfg["model"], cache_dir=str(paths["cache"]), pretrained=False)
-    state = torch.load(run_dir / f"{args.checkpoint}.pt", map_location="cpu", weights_only=False)
-    model.load_state_dict(state["model"] if "model" in state else state)
-    model = model.cuda().eval()
+    run_dir, cfg, model, epoch = load_run(args.run, args.checkpoint)
 
     split = load_split(cfg["dataset"], args.split or cfg["split"])
     n, seed = (args.n_test or cfg["n_test"], 0) if args.split_part == "test" else (cfg["n_val"], 1)
     ids = sample_ids(split[args.split_part], n, seed=seed)
     res = evaluate_model(model, make_bench(cfg["dataset"], paths["processed"]), ids)
     res |= {"run": args.run, "checkpoint": args.checkpoint, "part": args.split_part, "split": args.split or cfg["split"],
-            "epoch": state.get("epoch") if isinstance(state, dict) and "model" in state else None}
+            "epoch": epoch}
     tag = f"_{args.split}" if args.split else ""
     out = run_dir / f"{args.split_part}_metrics_{args.checkpoint}{tag}_reeval.json"
     out.write_text(json.dumps(res, indent=1))

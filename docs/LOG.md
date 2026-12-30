@@ -419,3 +419,28 @@ Full review of code, data assumptions and decisions. Checks were run on data, no
 6. **Licence scope:** besides DFC2023 imagery, the *weights* of every DFC2023-trained model come from data with unchecked terms. Until the licence is checked, the public demo and HF Space should use the DFC2019 model (CC-BY data).
 7. **Calibration claim wording:** "5 labelled tiles" means 5 tiles with *height* references (e.g. a stereo or LiDAR patch, or surveyed floor counts), not just footprints.
 8. DFC2019 tiles carry no coordinates, so whether neighbouring DFC2019 tiles overlap can't be checked. Caveat for the tile split.
+
+## 2026-12-21 · Phase 3: cross-dataset transfer DFC2019 ↔ DFC2023 (S3, no training)
+
+`scripts/cross_dataset_check.py RUN` scores a config-D model on the *other* dataset's test sample, once on the image as it is and once resampled to the training pixel size (DFC19 0.3 m, DFC23 0.5 m; new `scale` option in `predict_tile`). Targets: DFC2019 tile test (150 views, 7,459 buildings), DFC2023 `block_clean` test (170 tiles, 10,406 buildings). Per-building MAE / bias in m.
+
+| Model → test set | RMSE | B-RMSE | bld MAE | <10 m | 10–30 m | 30 m+ |
+|---|---|---|---|---|---|---|
+| DFC19 model on DFC19 (in-domain) | 3.18 | 7.12 | 1.62 | 1.39 / −0.15 | 5.79 / −5.31 | 20.0 / −20.0 (n 17) |
+| DFC23 model on DFC19, native | 4.56 | 7.31 | 2.40 | 2.24 / −0.40 | 5.32 / −0.46 | 15.1 / −13.0 |
+| DFC23 model on DFC19, resampled ×0.6 | 4.70 | **6.96** | 2.42 | 2.26 / −0.56 | 5.48 / −2.63 | 12.8 / −11.5 |
+| DFC23 model on DFC23 (in-domain) | 4.52 | 5.59 | 2.45 | 2.13 / −0.17 | 2.63 / −0.73 | 3.77 / −3.20 |
+| DFC19 model on DFC23, native | 7.69 | 11.04 | 6.74 | 2.84 / −1.44 | 8.98 / −8.79 | 22.3 / −22.3 |
+| DFC19 model on DFC23, resampled ×1.67 | 8.17 | 11.63 | 7.36 | 3.29 / −1.75 | 9.69 / −9.49 | 23.9 / −23.9 |
+
+**Findings**
+1. **Transfer is one-way.** DFC23 → DFC19 works: building RMSE matches the in-domain DFC19 model (7.31 / 6.96 vs 7.12 m). Low houses are worse (2.24 vs 1.39 m), but mid-rise buildings are *better* (10–30 m bias −0.5 vs −5.3 m) and so are the few towers. DFC19 → DFC23 fails: per-building MAE 6.7 m against 2.45 m in-domain, close to the DFC23 train-mean baseline (7.74 m on the original sample).
+2. **Likely cause: the height range seen in training.** Pixel size alone doesn't explain it. 95% of DFC2019 test buildings are under 10 m and there are only 17 over 30 m. On DFC23 the DFC19 model predicts 10–30 m buildings 9 m too low and 30 m+ towers 22 m too low. Resampling to the training GSD makes it slightly worse. Sensor, viewing angle and city style change along with the height range, so this test can't separate them.
+3. **Resampling is not a clear win either way.** It slightly improves building RMSE for DFC23 → DFC19 (7.31 → 6.96) and slightly hurts the other numbers. Each pair also changes sensor (WorldView-3 vs SuperView-1/Gaofen-2), which a GSD resize doesn't touch. So the Phase 4 upload resampling (audit item 4) stays sensible as a default, but it won't fix unfamiliar imagery by itself.
+4. **Implication for the DFC19 model's tall-building error** (10–30 m bias −5.3 m in-domain): the DFC23-trained model has almost none on the same buildings (−0.5 m), which points to too few tall examples in DFC19. Joint DFC19 + DFC23 training is the obvious v1.1 experiment. The licence caveat applies: weights trained on DFC23 can't be published until its terms are checked.
+
+**Compared with the paper:** Depth2Elevation reports GAMUS → DFC19 at 2.62 m RMSE (ViT-B, different source dataset and probably different test split, so only a rough reference). Our DFC23 → DFC19 is 4.56 m RMSE with DAv2-S, against 3.18 m in-domain.
+
+The scripts now share one `load_run` helper (`sat2city.infer`) instead of each loading the checkpoint itself.
+
+**Remaining in Phase 3:** leakage model B (`p3_leak_b`) and Jacksonville → Omaha (`p3_dfc19_jax2oma`) runs, then gate G2.

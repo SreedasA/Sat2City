@@ -25,5 +25,6 @@ Config D trained on Jacksonville only, tested on Omaha:
 |---|---|
 | `scripts/calibration_check.py RUN` | Is the error one scale factor that a few labelled tiles fix? |
 | `scripts/failure_gallery.py RUN` | Where does it fail (surface class, edges, size, tall buildings, sensor)? Pictures in `S:/sat2city-data/gallery/RUN` |
+| `scripts/cross_dataset_check.py RUN` | Does a DFC2019 model work on DFC2023 and the reverse, with and without resampling to the training pixel size? |
 | `scripts/shift_check.py RUN` | Is part of the building error image/reference misregistration? |
 | `scripts/export_demo.py --checkpoint …` | Static DFC2019 viewer demo in `web/demo/` (no API needed) |

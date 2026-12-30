@@ -6,6 +6,7 @@ import pytest
 import torch
 
 from sat2city.config import REPO_ROOT, load_train_config
+from sat2city.eval.benchmark import predict_tile
 from sat2city.models.losses import height_loss, tall_weights
 from sat2city.train import (
     DEFAULTS,
@@ -145,3 +146,16 @@ def test_unet_shapes_and_loading(tmp_path):
     x = torch.randn(1, 3, 98, 98)
     with torch.no_grad():
         assert torch.allclose(loaded(x), net(x), atol=1e-5)
+
+
+@pytest.mark.parametrize("scale, model_input", [(1.0, (98, 126)), (0.6, (56, 70)), (5 / 3, (168, 196))])
+def test_predict_tile_scale(scale, model_input):
+    seen = []
+
+    def model(x):
+        seen.append(tuple(x.shape[-2:]))
+        return x.mean(1)
+
+    out = predict_tile(model, np.zeros((100, 120, 3), np.uint8), device="cpu", scale=scale)
+    assert seen == [model_input]
+    assert out.shape == (100, 120)

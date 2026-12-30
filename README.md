@@ -12,7 +12,7 @@ Predicting building heights from a single RGB satellite image, and showing the r
 
 Height maps of cities usually come from stereo image pairs or LiDAR. I wanted to see how far a single image gets you. The project fine-tunes Depth Anything V2-Small [5] to predict height above ground for every pixel, takes the median height inside each building footprint, and extrudes the footprints into simple block models (LoD1). A CesiumJS viewer shows them with a sun-position slider for shadows and a water-level slider.
 
-**Status (6 Dec 2026).** Training and evaluation run on both datasets below, and the API and viewer work for benchmark tiles. Still to do: a study of how much DFC2019's split inflates scores, a Jacksonville → Omaha transfer test, resampling of uploaded images, an ONNX build and a hosted API for uploaded images.
+**Status (30 Dec 2026).** Training and evaluation run on both datasets below, and the API and viewer work for benchmark tiles. Still to do: a study of how much DFC2019's split inflates scores, a Jacksonville → Omaha transfer test, resampling of uploaded images, an ONNX build and a hosted API for uploaded images.
 
 ## What it can tell you
 
@@ -75,6 +75,19 @@ Split by tile, so all views of a test location are held out together.
 | **Depth Anything V2-S, config D** | **3.18** | **7.12** | **1.62** |
 
 For comparison, Depth2Elevation [6] reports 2.60 m RMSE for a direct Depth Anything fine-tune and 2.45 m for their method, both with the larger ViT-B encoder. Their paper splits the 2,783 images 2,226 / 557 but doesn't say whether the split is by location. DFC2019 has around 24 images of each location, taken on different dates and from different angles. If the split is by image, the same places appear in both train and test, and the two sets of numbers can't be compared directly. I'm measuring that effect myself by training the same model on a tile split and on a split that deliberately shares locations (`configs/splits/dfc19_leak_*.json`).
+
+### Training on one dataset, testing on the other
+
+Config D models, same test tiles as above. Images are used at their own pixel size; resizing them to the training pixel size first made little difference in one direction and was slightly worse in the other.
+
+| Trained on | Tested on | Building-pixel RMSE (m) | Per-building MAE (m) | Bias on 10–30 m buildings (m) |
+|---|---|---|---|---|
+| DFC2019 | DFC2019 | 7.12 | 1.62 | −5.3 |
+| DFC2023 | DFC2019 | 7.31 | 2.40 | −0.5 |
+| DFC2023 | DFC2023 (seed 0) | 5.59 | 2.45 | −0.7 |
+| DFC2019 | DFC2023 | 11.04 | 6.74 | −8.8 |
+
+The DFC2019 model doesn't carry over to DFC2023. My best guess is the range of heights it saw: 95% of the buildings in the DFC2019 test tiles are under 10 m. Sensor and city style change too, so this test can't prove it. `scripts/cross_dataset_check.py` produces the numbers.
 
 ## Where it fails
 
@@ -148,7 +161,7 @@ python -m http.server 8765 --directory web
 
 Without `?api=`, `web/index.html` loads the static DFC2019 demo in `web/demo/`.
 
-Analysis scripts (`calibration_check.py`, `failure_gallery.py`, `check_split_overlap.py`, `evaluate_run.py`) are listed in [configs/train/p3/README.md](configs/train/p3/README.md).
+Analysis scripts (`calibration_check.py`, `failure_gallery.py`, `check_split_overlap.py`, `cross_dataset_check.py`, `evaluate_run.py`) are listed in [configs/train/p3/README.md](configs/train/p3/README.md).
 
 ## Limitations
 

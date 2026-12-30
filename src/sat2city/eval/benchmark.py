@@ -18,9 +18,12 @@ import torch.nn.functional as F
 
 from sat2city.config import REPO_ROOT
 from sat2city.data.datasets import multiple_of_14
+from sat2city.data.dfc19 import GSD as DFC19_GSD
 from sat2city.data.io import read_height, read_label, read_rgb
 from sat2city.eval.metrics import HEIGHT_BINS, PixelAccumulator, label_buildings, per_building_heights
 from sat2city.models.dav2 import normalize
+
+GSD = {"dfc19": DFC19_GSD, "dfc23": 0.5}  # metres per pixel
 
 
 class DFC19Bench:
@@ -71,11 +74,16 @@ def sample_ids(ids: list[str], n: int | None, seed: int = 0) -> list[str]:
 
 
 @torch.no_grad()
-def predict_tile(model, rgb: np.ndarray, device="cuda") -> np.ndarray:
-    """Full-tile prediction: resize to a multiple of 14, predict, resize back to native size."""
+def predict_tile(model, rgb: np.ndarray, device="cuda", scale: float = 1.0) -> np.ndarray:
+    """Full-tile prediction: resize to a multiple of 14, predict, resize back to native size.
+
+    scale resamples the image first (image GSD / training GSD, e.g. 0.5/0.3 to show 0.5 m imagery
+    to a model trained at 0.3 m); the prediction is always returned at the native size.
+    """
     h, w = rgb.shape[:2]
     x = torch.from_numpy(np.ascontiguousarray(rgb)).permute(2, 0, 1)[None].to(device)
-    x = F.interpolate(normalize(x), size=(multiple_of_14(h), multiple_of_14(w)), mode="bilinear", align_corners=False)
+    size = (multiple_of_14(round(h * scale)), multiple_of_14(round(w * scale)))
+    x = F.interpolate(normalize(x), size=size, mode="bilinear", align_corners=False, antialias=scale < 1)
     with torch.autocast("cuda", dtype=torch.bfloat16, enabled=device == "cuda"):
         y = model(x)
     return F.interpolate(y[:, None].float(), size=(h, w), mode="bilinear", align_corners=False)[0, 0].cpu().numpy()
@@ -114,12 +122,12 @@ class BuildingPool:
         return out
 
 
-def evaluate_model(model, bench, ids: list[str], device="cuda") -> dict:
+def evaluate_model(model, bench, ids: list[str], device="cuda", scale: float = 1.0) -> dict:
     acc_all, acc_bld, pool = PixelAccumulator(), PixelAccumulator(), BuildingPool()
     model.eval()
     for sid in ids:
         rgb, g, bmask, labels = bench.load(sid)
-        p = predict_tile(model, rgb, device)
+        p = predict_tile(model, rgb, device, scale)
         acc_all.update(p, g)
         acc_bld.update(p, g, bmask)
         pool.update(p, g, labels)

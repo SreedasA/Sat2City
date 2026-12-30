@@ -1,4 +1,4 @@
-"""Phase 3: is a run's per-building height error a single scale factor that a few labelled tiles can fix?
+"""Is a run's per-building height error a single scale factor that a few labelled tiles can fix?
 
 For each test tile: predict, take per-building medians (same instances as benchmark.py).
 Then:
@@ -17,12 +17,11 @@ import json
 import random
 
 import numpy as np
-import torch
 
 from sat2city.config import load_paths
 from sat2city.eval.benchmark import BuildingPool, load_split, make_bench, predict_tile, sample_ids
 from sat2city.eval.metrics import per_building_heights
-from sat2city.models import build_model
+from sat2city.infer import load_run
 
 SCALES = np.arange(0.5, 3.0001, 0.0025)
 
@@ -89,12 +88,7 @@ def main():
     args = ap.parse_args()
 
     paths = load_paths()
-    run_dir = paths["data_root"] / "runs" / args.run
-    cfg = json.loads((run_dir / "config.json").read_text())
-    model = build_model(cfg["model"], cache_dir=str(paths["cache"]), pretrained=False)
-    state = torch.load(run_dir / f"{args.checkpoint}.pt", map_location="cpu", weights_only=False)
-    model.load_state_dict(state["model"] if "model" in state else state)
-    model = model.cuda().eval()
+    run_dir, cfg, model, _ = load_run(args.run, args.checkpoint)
 
     ids = sample_ids(load_split(cfg["dataset"], cfg["split"])["test"], cfg["n_test"], seed=0)
     tile, p, g, area = collect(model, make_bench(cfg["dataset"], paths["processed"]), ids)

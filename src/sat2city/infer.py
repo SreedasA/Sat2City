@@ -20,7 +20,9 @@ from __future__ import annotations
 import argparse
 import json
 import time
+import warnings
 from pathlib import Path
+from typing import NamedTuple
 
 import numpy as np
 import rasterio
@@ -46,6 +48,27 @@ def load_model(checkpoint: str | Path, device: str = "cuda") -> torch.nn.Module:
     model = build_model(name, cache_dir=str(paths["cache"]), pretrained=False)
     model.load_state_dict(torch.load(checkpoint, map_location="cpu"))
     return model.to(device).eval()
+
+
+class Run(NamedTuple):
+    dir: Path
+    cfg: dict
+    model: torch.nn.Module
+    epoch: int | None
+
+
+def load_run(name: str, checkpoint: str = "best", device: str = "cuda") -> Run:
+    """Load a training run by name. last.pt holds the full training state, best.pt only weights."""
+    paths = load_paths()
+    run_dir = paths["data_root"] / "runs" / name
+    cfg = json.loads((run_dir / "config.json").read_text())
+    state = torch.load(run_dir / f"{checkpoint}.pt", map_location="cpu", weights_only=False)
+    epoch = None
+    if "model" in state:
+        epoch, state = state.get("epoch"), state["model"]
+    model = build_model(cfg["model"], cache_dir=str(paths["cache"]), pretrained=False)
+    model.load_state_dict(state)
+    return Run(run_dir, cfg, model.to(device).eval(), epoch)
 
 
 def predict_large(model, rgb: np.ndarray, device: str = "cuda") -> np.ndarray:
@@ -79,8 +102,6 @@ def write_height_tif(path: Path, height: np.ndarray, profile_src: Path | None) -
             if src.crs:
                 profile |= {"crs": src.crs, "transform": src.transform}
     path.parent.mkdir(parents=True, exist_ok=True)
-    import warnings
-
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", NotGeoreferencedWarning)
         with rasterio.open(path, "w", **profile) as dst:
@@ -89,8 +110,6 @@ def write_height_tif(path: Path, height: np.ndarray, profile_src: Path | None) -
 
 def buildings_for(height, rgb_path: Path, labels, origin, gsd, min_height):
     """Returns (features, placement) where placement is 'georeferenced' or 'local'."""
-    import warnings
-
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", NotGeoreferencedWarning)
         with rasterio.open(rgb_path) as src:

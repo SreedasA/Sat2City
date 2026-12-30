@@ -1,4 +1,4 @@
-"""Phase 3 failure gallery: where and how a run's height predictions fail.
+"""Failure gallery: where and how a run's height predictions fail.
 
 Numbers (pooled over the run's test sample):
   * pixel error by surface class (DFC19 CLS: ground, trees, building, water, bridge; DFC23: building / other)
@@ -19,30 +19,35 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
-import torch
 from scipy import ndimage
 
 from sat2city.config import load_paths
 from sat2city.data.io import read_label
-from sat2city.eval.benchmark import load_split, make_bench, predict_tile, sample_ids
+from sat2city.eval.benchmark import GSD, load_split, make_bench, predict_tile, sample_ids
 from sat2city.eval.metrics import per_building_heights
-from sat2city.models import build_model
+from sat2city.infer import load_run
 
 DFC19_CLASSES = {2: "ground", 5: "trees", 6: "building", 9: "water", 17: "bridge"}
 
 
-class Acc:
-    def __init__(self):
-        self.n = self.s = self.a = self.q = 0.0
+class ErrorStats:
+    """Running MAE / RMSE / bias, so the pixels of all tiles don't have to be kept."""
 
-    def add(self, e):
-        self.n += e.size; self.s += e.sum(); self.a += np.abs(e).sum(); self.q += (e**2).sum()
+    def __init__(self):
+        self.n = 0
+        self.total = self.total_abs = self.total_sq = 0.0
+
+    def add(self, err):
+        self.n += err.size
+        self.total += err.sum()
+        self.total_abs += np.abs(err).sum()
+        self.total_sq += (err**2).sum()
 
     def out(self):
         if not self.n:
             return {"n": 0}
-        return {"n": int(self.n), "mae": round(float(self.a / self.n), 3), "rmse": round(float(np.sqrt(self.q / self.n)), 3),
-                "bias": round(float(self.s / self.n), 3)}
+        return {"n": self.n, "mae": round(float(self.total_abs / self.n), 3),
+                "rmse": round(float(np.sqrt(self.total_sq / self.n)), 3), "bias": round(float(self.total / self.n), 3)}
 
 
 def per_building_table(b, px_m2):
@@ -85,20 +90,15 @@ def main():
     args = ap.parse_args()
 
     paths = load_paths()
-    run_dir = paths["data_root"] / "runs" / args.run
+    _, cfg, model, _ = load_run(args.run, args.checkpoint)
     out_dir = paths["data_root"] / "gallery" / args.run
     out_dir.mkdir(parents=True, exist_ok=True)
-    cfg = json.loads((run_dir / "config.json").read_text())
-    model = build_model(cfg["model"], cache_dir=str(paths["cache"]), pretrained=False)
-    state = torch.load(run_dir / f"{args.checkpoint}.pt", map_location="cpu", weights_only=False)
-    model.load_state_dict(state["model"] if "model" in state else state)
-    model = model.cuda().eval()
 
     ds = cfg["dataset"]
     bench = make_bench(ds, paths["processed"])
     ids = sample_ids(load_split(ds, cfg["split"])["test"], cfg["n_test"], seed=0)
 
-    cls_acc, edge_acc, inner_acc, sensor_acc = {}, Acc(), Acc(), {}
+    cls_acc, edge_acc, inner_acc, sensor_acc = {}, ErrorStats(), ErrorStats(), {}
     tiles, b = [], {"tile": [], "pred": [], "ref": [], "area": []}
     for k, sid in enumerate(ids):
         rgb, g, bmask, labels = bench.load(sid)
@@ -108,12 +108,12 @@ def main():
         if ds == "dfc19":
             cls = read_label(bench.root / f"{sid}_CLS.tif")
             for code, name in DFC19_CLASSES.items():
-                cls_acc.setdefault(name, Acc()).add(e[valid & (cls == code)])
+                cls_acc.setdefault(name, ErrorStats()).add(e[valid & (cls == code)])
             tree_bias = float(e[valid & (cls == 5)].mean()) if (valid & (cls == 5)).sum() > 500 else 0.0
         else:
-            cls_acc.setdefault("building", Acc()).add(e[valid & bmask])
-            cls_acc.setdefault("other", Acc()).add(e[valid & ~bmask])
-            sensor_acc.setdefault(sid.split("_")[0], Acc()).add(e[valid & bmask])
+            cls_acc.setdefault("building", ErrorStats()).add(e[valid & bmask])
+            cls_acc.setdefault("other", ErrorStats()).add(e[valid & ~bmask])
+            sensor_acc.setdefault(sid.split("_")[0], ErrorStats()).add(e[valid & bmask])
             tree_bias = 0.0
         inner = ndimage.binary_erosion(bmask, iterations=3)
         edge_acc.add(e[valid & bmask & ~inner])
@@ -122,7 +122,10 @@ def main():
         area = np.bincount(labels.ravel())
         common = sorted(set(hp) & set(hg))
         for i in common:
-            b["tile"].append(k); b["pred"].append(hp[i]); b["ref"].append(hg[i]); b["area"].append(area[i])
+            b["tile"].append(k)
+            b["pred"].append(hp[i])
+            b["ref"].append(hg[i])
+            b["area"].append(area[i])
         be = np.array([hp[i] - hg[i] for i in common]) if common else np.zeros(0)
         tall = [hp[i] - hg[i] for i in common if hg[i] >= 30]
         tiles.append({"id": sid, "b_rmse": float(np.sqrt((e[valid & bmask] ** 2).mean())) if (valid & bmask).any() else 0.0,
@@ -134,7 +137,7 @@ def main():
     res = {"run": args.run, "dataset": ds, "n_tiles": len(ids), "by_class": {k: v.out() for k, v in cls_acc.items()},
            "building_edge": edge_acc.out(), "building_interior": inner_acc.out(),
            "by_sensor_building_pixels": {k: v.out() for k, v in sensor_acc.items()},
-           "per_building_by_height_and_size": per_building_table(b, 0.09 if ds == "dfc19" else 0.25)}
+           "per_building_by_height_and_size": per_building_table(b, GSD[ds] ** 2)}
     tall = np.where(b["ref"] >= 30)[0]
     worst = tall[np.argsort(b["pred"][tall] - b["ref"][tall])][:10]
     res["largest_tall_misses"] = [{"tile": ids[int(b["tile"][i])], "ref": round(float(b["ref"][i]), 1),
