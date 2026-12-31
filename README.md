@@ -48,6 +48,7 @@ On DFC2023, 86% of buildings are within one floor of their true height. A 300 m 
 ## Limits
 
 - Tall buildings come out too short, and cities unlike the training data are less accurate.
+- In a dense part of Kathmandu, it could not reliably tell taller buildings from shorter ones.
 - The demo uses building outlines from the dataset. For your own images they come from the height map, so they are rough.
 - The water slider only compares heights. It is not a flood model.
 
