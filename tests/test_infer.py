@@ -47,6 +47,18 @@ def test_window_starts_cover_the_image():
     assert all(b - a <= 518 - OVERLAP for a, b in zip(starts, starts[1:]))
 
 
+def test_window_size():
+    sizes = []
+
+    def model(x):
+        sizes.append(tuple(x.shape[-2:]))
+        return x[:, 1]
+
+    out = predict_large(model, np.full((1024, 1024, 3), 120, np.uint8), device="cpu", window=518)
+    assert out.shape == (1024, 1024)
+    assert sizes == [(518, 518)] * 9
+
+
 @pytest.mark.parametrize("scale, seen", [(0.5, 154), (2.0, 602)])
 def test_scale_resizes_the_input_only(scale, seen):
     sizes = []

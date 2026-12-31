@@ -21,7 +21,7 @@ For a benchmark tile (uploaded imagery comes with caveats, see [Limitations](#li
 - **How tall is each building, and how many floors?** One height per footprint, with floors counted at 3 m each. In cities like the training data a typical building is off by about 2.5 m, and 86% are within one floor of the reference. Buildings over 30 m are harder: 76% within one floor, and they come out too short on average.
 - **Where do shadows fall?** The viewer's sun slider casts shadows from the predicted blocks for any time of day.
 - **Which buildings are below a given water level?** The water slider colours buildings fully under water and those with only their lower floors wet. It compares heights only; there is no terrain or water flow.
-- **How fast is it?** About 0.13 s for a 1024 × 1024 px DFC2019 tile (about 300 m across) on a laptop RTX 3050, or about 2 to 3 s on its CPU (see [ONNX export](#onnx-export)). Training config D takes about an hour on the same GPU.
+- **How fast is it?** About 0.25 s for a 1024 × 1024 px DFC2019 tile (about 300 m across) on a laptop RTX 3050, or about 2 to 3 s on its CPU (see [ONNX export](#onnx-export)). Training config D takes about an hour on the same GPU.
 
 ## Results
 
@@ -72,9 +72,15 @@ Split by tile, so all views of a test location are held out together.
 | Model | RMSE (m) | Building-pixel RMSE (m) | Per-building MAE (m) |
 |---|---|---|---|
 | U-Net, ResNet-34 | 3.52 | 8.03 | 1.89 |
-| **Depth Anything V2-S, config D** | **3.26** | **7.32** | **1.64** |
+| U-Net, 518 px windows | 3.51 | 8.09 | 1.90 |
+| Depth Anything V2-S, config D | 3.26 | 7.32 | 1.64 |
+| **Depth Anything V2-S, config D, 518 px windows** | **2.91** | **5.94** | **1.48** |
 
-The config D row is the mean of three seeds (building-pixel RMSE 7.12, 7.35 and 7.50 m); the U-Net was trained once. The other DFC2019 tables use seed 0 unless they say otherwise.
+The config D rows are means of three seeds (building-pixel RMSE 7.12, 7.35 and 7.50 m for whole tiles, 5.82, 5.74 and 6.25 m with windows); the U-Net was trained once.
+
+"518 px windows" uses the same trained models but predicts each 1024 px tile in overlapping pieces the size of the training crops, and blends them. That cuts the building-pixel error by 19% and helps tall buildings most: the mean error on the few buildings over 30 m (17, counting repeat images of the same one) drops from about 21 to 12 m, still far too short. It doesn't help the U-Net, and a few locations get worse. I picked the size on validation tiles, where 518 and 770 px were practically tied (`scripts/window_check.py`). It takes nine model calls per tile instead of one, about 0.25 s instead of 0.13 s. The API, `sat2city.infer` and the demo now predict this way with DFC2019 models.
+
+All other DFC2019 tables predict whole tiles, and use seed 0 unless they say otherwise.
 
 For comparison, Depth2Elevation [6] reports 2.60 m RMSE for a direct Depth Anything fine-tune and 2.45 m for their method, both with the larger ViT-B encoder. Their paper splits the 2,783 images 2,226 / 557 but doesn't say whether the split is by location. DFC2019 has around 24 images of each location, taken on different dates and from different angles. If the split is by image, the same places appear in both train and test, and the two sets of numbers can't be compared directly. The next section measures how much that matters.
 

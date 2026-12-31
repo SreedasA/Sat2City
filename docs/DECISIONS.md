@@ -76,3 +76,8 @@ The block split's test tiles overlap training tiles (40% of tiles, 15% of pixels
 **Why:** Hugging Face Spaces with a CPU (Docker, Gradio) need a paid plan to create; static pages are free. ONNX Runtime Web runs the D19 exports without changes. It also means uploaded images never leave the visitor's device.
 **Setup:** 518 px windows: 1022 px ones need about 15 times more memory for attention. WebGPU with FP16 where available, otherwise INT8 on the CPU. `scripts/build_space.py` collects the files and refuses models trained on DFC2023.
 **Cost:** a 36 or 51 MB model download on the first visit, and the footprint code exists twice (`geo/lod1.py` and `web/buildings.js`). `POST /predict` stays for local use.
+
+### D21 · 2026-12-31 · DFC2019 Depth Anything models predict in 518 px windows by default
+**Why:** building-pixel RMSE 7.32 -> 5.94 m on the tile test, mean of three seeds, with the size chosen on validation (LOG, 31 Dec). `load_model` sets `model.window`; the demo tiles were exported again.
+**Not changed:** the U-Net (no gain) and DFC2023 models (tiles are 512 px, so windows never mattered; larger uploads not measured). Analysis scripts load runs with `load_run`, which doesn't set a window, so the earlier whole-tile tables can still be reproduced.
+**Cost:** 0.25 s instead of 0.13 s per 1024 px tile on the laptop GPU.

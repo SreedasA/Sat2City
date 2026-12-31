@@ -41,13 +41,15 @@ from sat2city.models.dav2 import DAV2_SMALL
 from sat2city.onnx_model import OnnxHeight, cuda_available
 
 TILE, OVERLAP = 1022, 128
+DFC19_WINDOW = 518  # better than whole tiles for DAv2 on DFC19, see DECISIONS D21
 
 
 def load_model(checkpoint: str | Path, device: str = "cuda") -> torch.nn.Module:
     """Load a run's .pt checkpoint, or one of its exports in <run>/onnx/.
 
     The run's config.json gives the architecture (DAv2 if absent) and, through its dataset, the
-    pixel size the model was trained at (`model.gsd`, None if unknown).
+    pixel size the model was trained at (`model.gsd`, None if unknown). `model.window` is the window
+    side predict_large uses.
     """
     paths = load_paths()
     checkpoint = Path(checkpoint)
@@ -61,6 +63,8 @@ def load_model(checkpoint: str | Path, device: str = "cuda") -> torch.nn.Module:
         model.load_state_dict(torch.load(checkpoint, map_location="cpu"))
         model = model.to(device)
     model.gsd = GSD.get(cfg.get("dataset"))
+    is_unet = cfg.get("model", DAV2_SMALL).startswith("unet")
+    model.window = DFC19_WINDOW if cfg.get("dataset") == "dfc19" and not is_unet else TILE
     return model.eval()
 
 
@@ -102,21 +106,25 @@ def resize(image: np.ndarray, size: tuple[int, int]) -> np.ndarray:
     return (y.permute(1, 2, 0) if image.ndim == 3 else y[0]).numpy()
 
 
-def predict_large(model, rgb: np.ndarray, device: str = "cuda", scale: float = 1.0) -> np.ndarray:
+def predict_large(model, rgb: np.ndarray, device: str = "cuda", scale: float = 1.0,
+                  window: int | None = None) -> np.ndarray:
     """Whole-image prediction; images larger than one window are processed in overlapping
     windows blended with a linear ramp so seams don't show.
 
     scale (image GSD / training GSD) resizes the image before prediction, so that a building covers
     as many pixels as in training. The height map comes back at the image's own size.
+
+    window is the window side in pixels, by default the model's own (`model.window`) or TILE.
+    ONNX exports have a fixed size and ignore it.
     """
     if scale != 1.0:
         h, w = rgb.shape[:2]
         size = (max(round(h * scale), 14), max(round(w * scale), 14))
         scaled = resize(rgb, size).round().clip(0, 255).astype(np.uint8)
-        return resize(predict_large(model, scaled, device), (h, w))
+        return resize(predict_large(model, scaled, device, window=window), (h, w))
 
     fixed = getattr(model, "input_size", None)  # ONNX exports accept one size only
-    window = fixed or TILE
+    window = fixed or window or getattr(model, "window", TILE)
     h, w = rgb.shape[:2]
     if fixed:
         rgb = np.pad(rgb, ((0, max(window - h, 0)), (0, max(window - w, 0)), (0, 0)), mode="symmetric")

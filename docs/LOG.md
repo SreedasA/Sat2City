@@ -539,3 +539,21 @@ Hugging Face now asks for a paid plan to create Docker or Gradio Spaces on a CPU
 | overlapping 518 px windows | 2.86 | 5.81 | 1.49 | 0.04 |
 
 518 px is the training crop size, which may be why. One seed, and measured on the test set, so the headline numbers stay as they are until validation views and the other two seeds agree.
+
+## 2026-12-31 · 518 px windows confirmed on DFC19 (three seeds)
+
+Follow-up to the one-seed result above, `scripts/window_check.py`. Building-pixel RMSE:
+
+| | val 518 | val 770 | val 1022 | test 518 | test 1022 |
+|---|---|---|---|---|---|
+| config D, seed 0 | 4.48 | 4.38 | 4.80 | 5.82 | 7.12 |
+| config D, seed 1 | 4.29 | 4.34 | 4.97 | 5.74 | 7.35 |
+| config D, seed 2 | 4.57 | 4.50 | 4.80 | 6.25 | 7.50 |
+| **config D, mean** | 4.44 | 4.41 | 4.86 | **5.94** | **7.32** |
+| U-Net (last checkpoint) | 5.90 | 5.87 | 5.91 | 8.09 | 8.03 |
+
+- **Choice of size:** 518 and 770 are tied on validation. 518 has the lower RMSE (2.97 vs 3.00) and per-building MAE (1.46 vs 1.48), is the training crop size and is what the ONNX export uses. I had already seen the seed 0 test result for 518, so the choice wasn't fully blind; seeds 1 and 2 were.
+- **Test, mean of three seeds:** RMSE 3.26 -> 2.91, per-building MAE 1.64 -> 1.48. Buildings over 30 m (17 of them): MAE 21.5 -> 11.6 m.
+- **Not everywhere:** better at 9, 11 and 9 of 13 test locations, and most of the gain is downtown Jacksonville (JAX_122, JAX_164). OMA_278 (validation) is worse in all three seeds, OMA_181 much worse in seed 1.
+- **Why:** not tested. The U-Net doesn't change, so it isn't just averaging of overlaps; the transformer probably does worse at image sizes it wasn't trained on.
+- The leakage, Omaha, cross-dataset and ONNX tables still use whole tiles. Checkpoints were also chosen on whole validation tiles.
