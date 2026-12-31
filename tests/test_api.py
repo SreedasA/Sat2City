@@ -70,3 +70,12 @@ def test_missing_checkpoint(monkeypatch):
     monkeypatch.delenv("SAT2CITY_CKPT", raising=False)
     r = TestClient(main.app).post("/predict", files={"file": ("t.png", b"x", "image/png")})
     assert r.status_code in (400, 503)
+
+
+def test_predict_uses_gsd(client):
+    main._state["models"]["fake"].gsd = 0.5
+    buf = io.BytesIO()
+    Image.new("RGB", (140, 140)).save(buf, format="PNG")
+    post = lambda q: client.post(f"/predict{q}", files={"file": ("t.png", buf.getvalue(), "image/png")}).json()["metadata"]  # noqa: E731
+    assert post("")["gsd_known"] is False and post("")["scale"] == 1.0
+    assert post("?gsd=1.0")["scale"] == 2.0

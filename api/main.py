@@ -1,13 +1,15 @@
-"""Sat2City3D inference API (Phase 1: PyTorch backend; ONNX backend comes in Phase 4).
+"""Sat2City3D inference API.
 
 Run:  SAT2CITY_CKPT=S:/sat2city-data/runs/<run>/best.pt uvicorn api.main:app --port 8000
+      The checkpoint can also be an ONNX export: <run>/onnx/518_int8.onnx.
       Optional per-dataset checkpoints for benchmark tiles: SAT2CITY_CKPT_DFC19, SAT2CITY_CKPT_DFC23.
 Endpoints:
   GET  /health                      model + device info
   POST /predict  (multipart file)   RGB image -> LoD1 GeoJSON + stats
        query: footprints=height (only option for uploads), min_height, gsd, origin_lon, origin_lat
-       gsd only places the result on the globe; the image is NOT resampled, so heights are only
-       meaningful for imagery near the model's training resolution (DFC23 0.5 m, DFC19 0.3 m).
+       gsd (metres per pixel) is read from a georeferenced file, otherwise pass it. The image is
+       resized to the model's training pixel size. Without a gsd it is used as it is, and
+       "gsd_known": false in the answer says the heights are not to be trusted.
   GET  /benchmark/{dataset}/tiles    test tiles for the viewer's picker (grouped by city / split)
   GET  /benchmark/{dataset}/{tile}  benchmark tile -> GeoJSON with reference footprints
 CORS is open so the static Cesium viewer (served from another origin) can call it.
@@ -31,7 +33,7 @@ from sat2city.config import load_paths
 from sat2city.data.dfc19 import GSD as DFC19_GSD
 from sat2city.eval.benchmark import make_bench
 from sat2city.eval.metrics import label_buildings
-from sat2city.infer import buildings_for, load_model, predict_large
+from sat2city.infer import buildings_for, load_model, predict_large, raster_gsd
 
 MAX_PIXELS = 4096 * 4096
 
@@ -70,7 +72,7 @@ def health():
 
 @app.post("/predict")
 async def predict(file: UploadFile = File(...), min_height: float = Query(2.5, ge=0),
-                  gsd: float = Query(0.5, gt=0), origin_lon: float = -81.6581, origin_lat: float = 30.3270):
+                  gsd: float | None = Query(None, gt=0), origin_lon: float = -81.6581, origin_lat: float = 30.3270):
     data = await file.read()
     suffix = Path(file.filename or "upload").suffix.lower()
     with tempfile.TemporaryDirectory() as tmp:
@@ -87,8 +89,17 @@ async def predict(file: UploadFile = File(...), min_height: float = Query(2.5, g
             raise HTTPException(400, f"could not read image: {e}") from e
         if rgb.shape[0] * rgb.shape[1] > MAX_PIXELS:
             raise HTTPException(413, "image too large (max 4096x4096)")
+        net = model()
+        trained_at = getattr(net, "gsd", None)
+        if suffix in (".tif", ".tiff"):
+            gsd = gsd or raster_gsd(path)
+        gsd_known = gsd is not None
+        scale = gsd / trained_at if gsd and trained_at else 1.0
+        if rgb.shape[0] * rgb.shape[1] * scale**2 > MAX_PIXELS:
+            raise HTTPException(413, "image too large once resized to the model's pixel size")
+        gsd = gsd or trained_at or 0.5
         t0 = time.perf_counter()
-        height = predict_large(model(), rgb, _state["device"])
+        height = predict_large(net, rgb, _state["device"], scale)
         labels = label_buildings(height >= min_height, min_pixels=20)
         if suffix not in (".tif", ".tiff"):
             from sat2city.geo.lod1 import instances_to_features
@@ -98,6 +109,7 @@ async def predict(file: UploadFile = File(...), min_height: float = Query(2.5, g
             feats, placement = buildings_for(height, path, labels, (origin_lon, origin_lat), gsd, min_height)
     return {"type": "FeatureCollection", "features": feats,
             "metadata": summary(feats) | {"footprints": "height-blobs", "placement": placement,
+                                          "gsd": round(gsd, 3), "gsd_known": gsd_known, "scale": round(scale, 3),
                                           "seconds": round(time.perf_counter() - t0, 2)}}
 
 

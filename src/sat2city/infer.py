@@ -27,27 +27,41 @@ from typing import NamedTuple
 import numpy as np
 import rasterio
 import torch
+import torch.nn.functional as F
 from rasterio.errors import NotGeoreferencedWarning
 
 from sat2city.config import load_paths
+from sat2city.data.datasets import multiple_of_14
 from sat2city.data.io import read_rgb
-from sat2city.eval.benchmark import make_bench, predict_tile
+from sat2city.eval.benchmark import GSD, make_bench, predict_tile
 from sat2city.eval.metrics import label_buildings
 from sat2city.geo.lod1 import instances_to_features, instances_to_features_geo, write_geojson
 from sat2city.models import build_model
 from sat2city.models.dav2 import DAV2_SMALL
+from sat2city.onnx_model import OnnxHeight, cuda_available
 
 TILE, OVERLAP = 1022, 128
 
 
 def load_model(checkpoint: str | Path, device: str = "cuda") -> torch.nn.Module:
-    """Rebuild the architecture recorded in the run's config.json (DAv2 if absent) and load weights."""
+    """Load a run's .pt checkpoint, or one of its exports in <run>/onnx/.
+
+    The run's config.json gives the architecture (DAv2 if absent) and, through its dataset, the
+    pixel size the model was trained at (`model.gsd`, None if unknown).
+    """
     paths = load_paths()
-    cfg_path = Path(checkpoint).parent / "config.json"
-    name = json.loads(cfg_path.read_text()).get("model", DAV2_SMALL) if cfg_path.exists() else DAV2_SMALL
-    model = build_model(name, cache_dir=str(paths["cache"]), pretrained=False)
-    model.load_state_dict(torch.load(checkpoint, map_location="cpu"))
-    return model.to(device).eval()
+    checkpoint = Path(checkpoint)
+    is_onnx = checkpoint.suffix == ".onnx"
+    cfg_path = (checkpoint.parent.parent if is_onnx else checkpoint.parent) / "config.json"
+    cfg = json.loads(cfg_path.read_text()) if cfg_path.exists() else {}
+    if is_onnx:
+        model = OnnxHeight(checkpoint, device if cuda_available() else "cpu")
+    else:
+        model = build_model(cfg.get("model", DAV2_SMALL), cache_dir=str(paths["cache"]), pretrained=False)
+        model.load_state_dict(torch.load(checkpoint, map_location="cpu"))
+        model = model.to(device)
+    model.gsd = GSD.get(cfg.get("dataset"))
+    return model.eval()
 
 
 class Run(NamedTuple):
@@ -71,27 +85,72 @@ def load_run(name: str, checkpoint: str = "best", device: str = "cuda") -> Run:
     return Run(run_dir, cfg, model.to(device).eval(), epoch)
 
 
-def predict_large(model, rgb: np.ndarray, device: str = "cuda") -> np.ndarray:
-    """Whole-image prediction; images larger than one tile are processed in overlapping
-    windows blended with a linear ramp so seams don't show."""
+def window_starts(length: int, window: int) -> list[int]:
+    """Start positions of overlapping windows that cover `length`; the last one ends at the border."""
+    last = max(length - window, 0)
+    starts = list(range(0, last + 1, window - OVERLAP))
+    if starts[-1] != last:
+        starts.append(last)
+    return starts
+
+
+def resize(image: np.ndarray, size: tuple[int, int]) -> np.ndarray:
+    """Bilinear resize of an (H,W) or (H,W,C) array, anti-aliased when shrinking."""
+    x = torch.from_numpy(np.ascontiguousarray(image)).float()
+    x = x.permute(2, 0, 1)[None] if x.ndim == 3 else x[None, None]
+    y = F.interpolate(x, size=size, mode="bilinear", align_corners=False, antialias=size[0] < image.shape[0])[0]
+    return (y.permute(1, 2, 0) if image.ndim == 3 else y[0]).numpy()
+
+
+def predict_large(model, rgb: np.ndarray, device: str = "cuda", scale: float = 1.0) -> np.ndarray:
+    """Whole-image prediction; images larger than one window are processed in overlapping
+    windows blended with a linear ramp so seams don't show.
+
+    scale (image GSD / training GSD) resizes the image before prediction, so that a building covers
+    as many pixels as in training. The height map comes back at the image's own size.
+    """
+    if scale != 1.0:
+        h, w = rgb.shape[:2]
+        size = (max(round(h * scale), 14), max(round(w * scale), 14))
+        scaled = resize(rgb, size).round().clip(0, 255).astype(np.uint8)
+        return resize(predict_large(model, scaled, device), (h, w))
+
+    fixed = getattr(model, "input_size", None)  # ONNX exports accept one size only
+    window = fixed or TILE
     h, w = rgb.shape[:2]
-    if h <= TILE + 14 and w <= TILE + 14:
-        return predict_tile(model, rgb, device)
-    step = TILE - OVERLAP
-    out = np.zeros((h, w), np.float32)
-    weight = np.zeros((h, w), np.float32)
-    ramp = np.minimum(np.arange(TILE) + 1, OVERLAP).astype(np.float32) / OVERLAP
+    if fixed:
+        rgb = np.pad(rgb, ((0, max(window - h, 0)), (0, max(window - w, 0)), (0, 0)), mode="symmetric")
+        one_window = multiple_of_14(rgb.shape[0]) == multiple_of_14(rgb.shape[1]) == window
+    else:
+        one_window = h <= window + 14 and w <= window + 14
+    if one_window:
+        return predict_tile(model, rgb, device)[:h, :w]
+
+    full_h, full_w = rgb.shape[:2]
+    out = np.zeros((full_h, full_w), np.float32)
+    weight = np.zeros((full_h, full_w), np.float32)
+    ramp = np.minimum(np.arange(window) + 1, OVERLAP).astype(np.float32) / OVERLAP
     win = np.minimum.outer(np.minimum(ramp, ramp[::-1]), np.minimum(ramp, ramp[::-1]))
-    ys = list(range(0, max(h - TILE, 0) + 1, step)) + ([h - TILE] if (h - TILE) % step else [])
-    xs = list(range(0, max(w - TILE, 0) + 1, step)) + ([w - TILE] if (w - TILE) % step else [])
-    for y in ys:
-        for x in xs:
-            crop = rgb[y:y + TILE, x:x + TILE]
-            p = predict_tile(model, crop, device)
+    for y in window_starts(full_h, window):
+        for x in window_starts(full_w, window):
+            p = predict_tile(model, rgb[y:y + window, x:x + window], device)
             wy, wx = p.shape
             out[y:y + wy, x:x + wx] += p * win[:wy, :wx]
             weight[y:y + wy, x:x + wx] += win[:wy, :wx]
-    return out / np.maximum(weight, 1e-6)
+    return (out / np.maximum(weight, 1e-6))[:h, :w]
+
+
+def raster_gsd(path: Path) -> float | None:
+    """Pixel size in metres from the file's georeference, or None if it has none."""
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", NotGeoreferencedWarning)
+        with rasterio.open(path) as src:
+            if not src.crs:
+                return None
+            if src.crs.is_geographic:
+                lat = np.radians((src.bounds.top + src.bounds.bottom) / 2)
+                return float(abs(src.transform.e) * 111_320 * np.sqrt(np.cos(lat)))
+            return float(np.sqrt(abs(src.transform.determinant)) * src.crs.linear_units_factor[1])
 
 
 def write_height_tif(path: Path, height: np.ndarray, profile_src: Path | None) -> None:
@@ -128,7 +187,8 @@ def main():
     ap.add_argument("--footprints", choices=["reference", "height"], default="reference")
     ap.add_argument("--min-height", type=float, default=2.5)
     ap.add_argument("--origin", default="-81.6581,30.3270", help="lon,lat for non-georeferenced images")
-    ap.add_argument("--gsd", type=float, default=0.3, help="m/pixel for local placement (DFC19 0.3)")
+    ap.add_argument("--gsd", type=float, help="m/pixel; read from the file if it is georeferenced")
+    ap.add_argument("--no-resample", action="store_true", help="don't resize images to the training pixel size")
     ap.add_argument("--out", required=True, help="output GeoJSON (height GeoTIFFs go next to it)")
     ap.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
     args = ap.parse_args()
@@ -151,21 +211,26 @@ def main():
         t0 = time.perf_counter()
         if bench is not None:
             rgb, _, _, ref_labels = bench.load(name)
+            gsd, scale = GSD[args.dataset], 1.0
         else:
             rgb, ref_labels = read_rgb(rgb_path), None
-        height = predict_large(model, rgb, args.device)
+            gsd = args.gsd or raster_gsd(rgb_path)
+            scale = gsd / model.gsd if gsd and model.gsd and not args.no_resample else 1.0
+            gsd = gsd or model.gsd or 0.5
+        height = predict_large(model, rgb, args.device, scale)
         t1 = time.perf_counter()
         if args.footprints == "reference" and ref_labels is not None:
             labels = ref_labels
         else:
             labels = label_buildings(height >= args.min_height, min_pixels=20)
         tile_origin = (origin[0] + i * 0.015, origin[1])  # spread local-frame tiles apart
-        f, placement = buildings_for(height, rgb_path, labels, tile_origin, args.gsd, args.min_height)
+        f, placement = buildings_for(height, rgb_path, labels, tile_origin, gsd, args.min_height)
         for x in f:
             x["properties"]["tile"] = name
         feats += f
         write_height_tif(out.parent / f"{Path(name).stem}_height.tif", height, rgb_path)
         stats.append({"tile": name, "buildings": len(f), "placement": placement,
+                      "gsd": round(gsd, 3), "scale": round(scale, 3),
                       "predict_s": round(t1 - t0, 2), "lod1_s": round(time.perf_counter() - t1, 2)})
 
     write_geojson(feats, out, meta={"checkpoint": str(args.checkpoint), "footprints": args.footprints,

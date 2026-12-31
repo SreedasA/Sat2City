@@ -24,6 +24,10 @@ Config D trained on Jacksonville only, tested on Omaha:
 For a like-for-like comparison, score it and `p2d_dfc19_tile` on the Omaha part of the tile test set:
 `python scripts/evaluate_run.py RUN --split tile_oma --n-test 261`
 
+Control with both cities but as few images as Jacksonville alone (split from `scripts/make_small_tile_split.py`):
+
+    scripts\train.cmd --config configs/train/p2/d_mse.yaml --dataset dfc19 --split tile_small --run-name p3_dfc19_tile_small
+
 ## Analysis scripts (no training)
 
 | Script | Question |
@@ -31,5 +35,6 @@ For a like-for-like comparison, score it and `p2d_dfc19_tile` on the Omaha part 
 | `scripts/calibration_check.py RUN` | Is the error one scale factor that a few labelled tiles fix? |
 | `scripts/failure_gallery.py RUN` | Where does it fail (surface class, edges, size, tall buildings, sensor)? Pictures in `S:/sat2city-data/gallery/RUN` |
 | `scripts/cross_dataset_check.py RUN` | Does a DFC2019 model work on DFC2023 and the reverse, with and without resampling to the training pixel size? |
+| `scripts/resample_check.py RUN` | Does resizing to the training pixel size help when an image has another pixel size? |
 | `scripts/shift_check.py RUN` | Is part of the building error image/reference misregistration? |
 | `scripts/export_demo.py --checkpoint …` | Static DFC2019 viewer demo in `web/demo/` (no API needed) |

@@ -12,7 +12,7 @@ Predicting building heights from a single RGB satellite image, and showing the r
 
 Height maps of cities usually come from stereo image pairs or LiDAR. I wanted to see how far a single image gets you. The project fine-tunes Depth Anything V2-Small [5] to predict height above ground for every pixel, takes the median height inside each building footprint, and extrudes the footprints into simple block models (LoD1). A CesiumJS viewer shows them with a sun-position slider for shadows and a water-level slider.
 
-**Status (30 Dec 2026).** Training and evaluation run on both datasets below, and the API and viewer work for benchmark tiles. The split-leakage study and the city and dataset transfer tests are done. Still to do: resampling of uploaded images, an ONNX build and a hosted API for uploaded images.
+**Status (31 Dec 2026).** Training and evaluation run on both datasets below, and the API and viewer work for benchmark tiles. The split-leakage study and the city and dataset transfer tests are done. The model exports to ONNX, and uploaded images are resized to the training pixel size. Still to do: a hosted API for uploaded images.
 
 ## What it can tell you
 
@@ -21,7 +21,7 @@ For a benchmark tile (uploaded imagery comes with caveats, see [Limitations](#li
 - **How tall is each building, and how many floors?** One height per footprint, with floors counted at 3 m each. In cities like the training data a typical building is off by about 2.5 m, and 86% are within one floor of the reference. Buildings over 30 m are harder: 76% within one floor, and they come out too short on average.
 - **Where do shadows fall?** The viewer's sun slider casts shadows from the predicted blocks for any time of day.
 - **Which buildings are below a given water level?** The water slider colours buildings fully under water and those with only their lower floors wet. It compares heights only; there is no terrain or water flow.
-- **How fast is it?** About 0.13 s for a 1024 × 1024 px DFC2019 tile (about 300 m across) on a laptop RTX 3050, or about 2.5 s on a CPU. Training config D takes about an hour on the same GPU.
+- **How fast is it?** About 0.13 s for a 1024 × 1024 px DFC2019 tile (about 300 m across) on a laptop RTX 3050, or about 2 to 3 s on its CPU (see [ONNX export](#onnx-export)). Training config D takes about an hour on the same GPU.
 
 ## Results
 
@@ -72,31 +72,34 @@ Split by tile, so all views of a test location are held out together.
 | Model | RMSE (m) | Building-pixel RMSE (m) | Per-building MAE (m) |
 |---|---|---|---|
 | U-Net, ResNet-34 | 3.52 | 8.03 | 1.89 |
-| **Depth Anything V2-S, config D** | **3.18** | **7.12** | **1.62** |
+| **Depth Anything V2-S, config D** | **3.26** | **7.32** | **1.64** |
+
+The config D row is the mean of three seeds (building-pixel RMSE 7.12, 7.35 and 7.50 m); the U-Net was trained once. The other DFC2019 tables use seed 0 unless they say otherwise.
 
 For comparison, Depth2Elevation [6] reports 2.60 m RMSE for a direct Depth Anything fine-tune and 2.45 m for their method, both with the larger ViT-B encoder. Their paper splits the 2,783 images 2,226 / 557 but doesn't say whether the split is by location. DFC2019 has around 24 images of each location, taken on different dates and from different angles. If the split is by image, the same places appear in both train and test, and the two sets of numbers can't be compared directly. The next section measures how much that matters.
 
 ### How much does seeing the test locations help?
 
-Two config D models, each trained on 1,997 DFC2019 images and scored on the same 205 test images of 14 locations. Model A never saw those locations. For model B, 200 of the training images were swapped for *other* images of them.
+Two versions of the config D model, each trained three times (seeds 0, 1 and 2) on 1,997 DFC2019 images and scored on the same 205 test images of 14 locations. Model A never saw those locations. For model B, 200 of the training images were swapped for *other* images of them.
 
 | | RMSE (m) | Building-pixel RMSE (m) | Per-building MAE (m) |
 |---|---|---|---|
-| A: test locations unseen | 3.19 | 7.16 | 1.61 |
-| B: other views of them in training | 2.88 | 6.51 | 1.42 |
+| A: test locations unseen | 3.28 | 7.41 (7.16, 7.45, 7.63) | 1.65 |
+| B: other views of them in training | 2.83 | 6.19 (6.51, 6.22, 5.83) | 1.43 |
 
-B is better at all 13 locations that contain buildings. Resampling locations gives a 95% interval of 0.27 to 0.91 m for the building-pixel gap. That covers the choice of locations, not training randomness: each model was trained once. So an image-level split of DFC2019 would make a model look better than it is on new places. `scripts/leakage_compare.py` reproduces the comparison.
+Means of three seeds, with the single runs in brackets. Every B run beats every A run on all three measures. On average the building-pixel error is 1.23 m (17%) lower, but the gap varies a lot between seeds: 0.65, 1.23 and 1.80 m. So an image-level split of DFC2019 would make a model look better than it is on new places. `scripts/leakage_compare.py` reproduces the comparison.
 
 ### Jacksonville to Omaha
 
-Both models are scored on the same 261 Omaha test images (13,759 buildings), from locations neither has seen.
+All models are scored on the same 261 Omaha test images (13,759 buildings), from locations none of them has seen.
 
 | Trained on | Building-pixel RMSE (m) | Per-building MAE (m) | Floors within ±1 |
 |---|---|---|---|
 | Jacksonville and Omaha (1,997 images) | 2.50 | 1.19 | 98% |
+| Jacksonville and Omaha (852 images) | 2.88 | 1.59 | 95% |
 | Jacksonville only (851 images) | 3.04 | 1.61 | 96% |
 
-The second model also had less than half the training images, so the gap isn't purely about the city. These test tiles are nearly all low houses, with no building over 30 m.
+With the same number of training images, having seen Omaha makes little difference. Most of the drop from the first row comes from having less data, not from the new city. The two smaller models were trained once each. These test tiles are nearly all low houses, with no building over 30 m.
 
 ### Training on one dataset, testing on the other
 
@@ -110,6 +113,33 @@ Config D models, same test tiles as above. Images are used at their own pixel si
 | DFC2019 | DFC2023 | 11.04 | 6.74 | −8.8 |
 
 The DFC2019 model doesn't carry over to DFC2023. My best guess is the range of heights it saw: 95% of the buildings in the DFC2019 test tiles are under 10 m. Sensor and city style change too, so this test can't prove it. `scripts/cross_dataset_check.py` produces the numbers.
+
+### Images with a different pixel size
+
+The model judges height partly by how large things look, so an image with other pixels has to be resized first. To measure that alone, I resized 80 DFC2023 test tiles as if they had been taken at another pixel size. Per-building MAE in metres (trained at 0.5 m):
+
+| Image pixel size | As it is | Resized to 0.5 m first |
+|---|---|---|
+| 0.3 m (interpolated) | 2.81 | 2.47 |
+| 0.5 m | 2.47 | 2.47 |
+| 0.75 m | 3.84 | 2.48 |
+| 1.0 m | 5.14 | 2.53 |
+| 1.5 m | 12.57 | 2.78 |
+
+The API and `sat2city.infer` now do this. It corrects pixel size only, not a different sensor or city (`scripts/resample_check.py`).
+
+## ONNX export
+
+`scripts/export_onnx.py` writes FP32, FP16 and INT8 versions with a fixed input size. Accuracy is on the full test set of each dataset; time is the model call alone on my laptop (RTX 3050, and its CPU).
+
+| Version | File | DFC2023 building-pixel RMSE (m) | DFC2019 building-pixel RMSE (m) | GPU, 518 / 1022 px (ms) | CPU, 518 / 1022 px (ms) |
+|---|---|---|---|---|---|
+| PyTorch | 99 MB | 5.59 | 7.12 | 25 / 129 | 407 / 2829 |
+| ONNX FP32 | 100 MB | 5.59 | 7.12 | 62 / 462 | 322 / 2254 |
+| ONNX FP16 | 51 MB | 5.59 | 7.12 | 29 / 126 | – |
+| ONNX INT8 | 36 MB | 5.64 | 7.21 | – | 256 / 1927 |
+
+FP16 on a GPU is as accurate as PyTorch and about as fast. INT8 on a CPU takes about a third less time than PyTorch and adds about 1% error. The standard export was much slower: it spells attention out as separate steps, with a mask and a NaN check that do nothing here. The script exports each attention layer as ONNX Runtime's own operator instead.
 
 ## Where it fails
 
@@ -168,9 +198,14 @@ The run goes to `$SAT2CITY_DATA/runs/my_run/`, and test metrics are written ther
 python scripts/evaluate_run.py my_run --split block_clean --n-test 170
 ```
 
-**Predict on your own image** (RGB GeoTIFF at roughly 0.5 m per pixel; footprints come from thresholding the height map):
+**Predict on your own image** (RGB GeoTIFF; pass `--gsd` if it has no georeference; footprints come from thresholding the height map):
 ```bash
 python -m sat2city.infer --checkpoint $SAT2CITY_DATA/runs/my_run/best.pt --image my_image.tif --footprints height --out out/buildings.geojson
+```
+
+**Export to ONNX** (then use a file from `runs/my_run/onnx/` anywhere a `best.pt` is accepted):
+```bash
+python scripts/export_onnx.py my_run
 ```
 
 Serve and view:
@@ -183,13 +218,13 @@ python -m http.server 8765 --directory web
 
 Without `?api=`, `web/index.html` loads the static DFC2019 demo in `web/demo/`.
 
-Analysis scripts (`calibration_check.py`, `failure_gallery.py`, `check_split_overlap.py`, `cross_dataset_check.py`, `leakage_compare.py`, `evaluate_run.py`) are listed in [configs/train/p3/README.md](configs/train/p3/README.md).
+Analysis scripts (`calibration_check.py`, `failure_gallery.py`, `check_split_overlap.py`, `cross_dataset_check.py`, `leakage_compare.py`, `resample_check.py`, `evaluate_run.py`) are listed in [configs/train/p3/README.md](configs/train/p3/README.md).
 
 ## Limitations
 
 - Heights are least reliable for very tall buildings and for cities that look unlike the training data.
 - The 3D blocks for benchmark tiles use reference footprints. Uploaded images only get footprints thresholded from the height map, and they are rough.
-- Uploaded images aren't resampled to the training resolution yet. Since apparent size drives the height estimate, heights on other imagery shouldn't be trusted.
+- Uploaded images are resized to the training pixel size, which needs a georeferenced file or a `gsd` value. Without either, the heights shouldn't be trusted.
 - The water-level slider compares water height with building height. It is not a flood model.
 - DFC2019 images have no georeference, so the demo places them at an approximate location.
 

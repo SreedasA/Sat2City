@@ -484,3 +484,40 @@ The demo is live at https://sreedasa.github.io/Sat2City/. Checking it showed 177
 - **Fix:** one feature per building (`building_shapes` in `geo/lod1.py`, also used by the API and `infer.py`), and the viewer counts by building id. The benchmark metrics work on the labels, so they are unaffected.
 - **Demo only:** footprints under 10 m² are left out as scraps of the reference mask. Counts are now 16, 25 and 68 (were 177, 81 and 113).
 - On narrow screens the panel starts folded and the camera steps back to show the whole tile.
+
+## 2026-12-31 · Phase 4: ONNX export, resampling, second seeds (overnight)
+
+**ONNX (S6).** Median model-call time in ms, quiet laptop; the image copy in and heights copy out are included.
+
+| | GPU 518 | GPU 1022 | CPU 518 | CPU 1022 |
+|---|---|---|---|---|
+| PyTorch (bf16 on GPU) | 25 | 129 | 407 | 2829 |
+| FP32, default export | 79 | 3435 | – | – |
+| FP32, plain attention | 67 | 3272 | 475 | 5353 |
+| FP32, fused attention | 62 | 462 | 322 | 2254 |
+| FP16, default export | 51 | 415 | – | – |
+| FP16, plain attention | 44 | 322 | – | – |
+| FP16, fused attention | 29 | **126** | – | – |
+| INT8, plain attention | – | – | 383 | 4885 |
+| INT8, fused attention | – | – | **256** | **1927** |
+
+- The default export adds an always-true mask and a NaN check to every attention layer. At 1022 px each attention map is 5,330 x 5,330 per head, so FP32 most likely spilled out of the 4 GB of GPU memory.
+- Accuracy on the full test sets (B-RMSE, DFC23 / DFC19): PyTorch 5.593 / 7.120, FP32 5.587 / 7.117, FP16 5.588 / 7.118, INT8 5.639 / 7.209. Gate G3 passes.
+
+**Resampling (audit item 4).** 80 DFC23 test tiles resized to pretend other pixel sizes. Without resizing back, per-building MAE is 5.14 m at 1.0 m pixels and 12.57 m at 1.5 m; with it, 2.53 and 2.78 m (2.47 m at the native 0.5 m). On by default in `infer.py` and `POST /predict`. The earlier DFC19 <-> DFC23 test showed no gain because the sensor and cities changed too.
+
+**Bug fixed.** `predict_large` crashed on images longer than one window but narrower than it (e.g. 500 x 1500 px): the window start went negative.
+
+**Leakage study, three seeds.** B-RMSE on the shared 205 views:
+
+| | seed 0 | seed 1 | seed 2 | mean |
+|---|---|---|---|---|
+| A, locations unseen | 7.16 | 7.45 | 7.63 | 7.41 |
+| B, other views in training | 6.51 | 6.22 | 5.83 | 6.19 |
+| gap (95% interval over locations) | 0.65 (0.27–0.91) | 1.23 (0.41–1.82) | 1.80 (0.48–2.74) | 1.23 |
+
+Per-building MAE: A 1.61 / 1.60 / 1.74, B 1.42 / 1.43 / 1.44. The direction is the same every time and the A and B ranges don't overlap. The size isn't pinned down: the gap varies almost threefold between seeds. Downtown JAX_164 carries most of it (15.5 vs 11.7 m in seed 2), but B is also better at all 13 locations in seeds 0 and 2, and at 11 in seed 1 (the other two are ties).
+
+**DFC19 headline.** Seed 0 was the best of the three on the tile test (B-RMSE 7.12 / 7.35 / 7.50), so the README now gives the mean: RMSE 3.26, B-RMSE 7.32, per-building MAE 1.64.
+
+**Jacksonville -> Omaha, size control (`p3_dfc19_tile_small`).** Both cities, 852 views from 36 locations. On the 261 Omaha test views: B-RMSE 2.88, bld MAE 1.59, against 3.04 / 1.61 for Jacksonville only (851 views) and 2.50 / 1.19 with all 1,997 views (2.71 / 1.23 for seed 1). **This changes the 30 Dec reading:** nearly all of the per-building drop comes from having less data, not from the unseen city. One seed each. Omaha and Jacksonville are both low-rise US cities, so this says nothing about New Delhi.
