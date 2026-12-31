@@ -71,3 +71,8 @@ The block split's test tiles overlap training tiles (40% of tiles, 15% of pixels
 **Evidence:** FP16 matches PyTorch in accuracy and, at 1022 px, in speed (126 vs 129 ms). INT8 raises building RMSE by 0.8% (DFC23) and 1.3% (DFC19), within the plan's 10% limit (G3), and is 32–37% faster than PyTorch on the CPU.
 **Export:** attention goes out as `com.microsoft::MultiHeadAttention`, so the files run only in ONNX Runtime. Input size is fixed; `predict_large` pads and tiles to it.
 **GPU timing setup:** `onnxruntime-gpu==1.23.2` (last tested CUDA 12 build) installed apart from the main environment with `pip install --no-deps --target <folder>`, and that folder on `PYTHONPATH`. The main environment keeps the CPU build (D6).
+
+### D20 · 2026-12-31 · Upload demo runs in the browser, not on a server
+**Why:** Hugging Face Spaces with a CPU (Docker, Gradio) need a paid plan to create; static pages are free. ONNX Runtime Web runs the D19 exports without changes. It also means uploaded images never leave the visitor's device.
+**Setup:** 518 px windows: 1022 px ones need about 15 times more memory for attention. WebGPU with FP16 where available, otherwise INT8 on the CPU. `scripts/build_space.py` collects the files and refuses models trained on DFC2023.
+**Cost:** a 36 or 51 MB model download on the first visit, and the footprint code exists twice (`geo/lod1.py` and `web/buildings.js`). `POST /predict` stays for local use.

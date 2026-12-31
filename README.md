@@ -12,7 +12,7 @@ Predicting building heights from a single RGB satellite image, and showing the r
 
 Height maps of cities usually come from stereo image pairs or LiDAR. I wanted to see how far a single image gets you. The project fine-tunes Depth Anything V2-Small [5] to predict height above ground for every pixel, takes the median height inside each building footprint, and extrudes the footprints into simple block models (LoD1). A CesiumJS viewer shows them with a sun-position slider for shadows and a water-level slider.
 
-**Status (31 Dec 2026).** Training and evaluation run on both datasets below, and the API and viewer work for benchmark tiles. The split-leakage study and the city and dataset transfer tests are done. The model exports to ONNX, and uploaded images are resized to the training pixel size. Still to do: a hosted API for uploaded images.
+**Status (31 Dec 2026).** Training and evaluation run on both datasets below, and the API and viewer work for benchmark tiles. The split-leakage study and the city and dataset transfer tests are done. The model exports to ONNX, and uploaded images are resized to the training pixel size. An upload demo runs the model in the browser; it works locally and isn't published yet.
 
 ## What it can tell you
 
@@ -217,6 +217,16 @@ python -m http.server 8765 --directory web
 ```
 
 Without `?api=`, `web/index.html` loads the static DFC2019 demo in `web/demo/`.
+
+**Upload demo** (the model runs in the browser, no API needed):
+
+```bash
+python scripts/export_onnx.py my_run --size 518
+python scripts/build_space.py --run my_run
+python -m http.server 8765 --directory web
+```
+
+Open http://127.0.0.1:8765, choose an image and enter its pixel size. It uses WebGPU if the browser has it and the CPU otherwise: about 5 s or 30 s for a 300 m tile on my laptop. `build_space.py` accepts DFC2019 runs only and also writes a folder that can be uploaded as a static Hugging Face Space.
 
 Analysis scripts (`calibration_check.py`, `failure_gallery.py`, `check_split_overlap.py`, `cross_dataset_check.py`, `leakage_compare.py`, `resample_check.py`, `evaluate_run.py`) are listed in [configs/train/p3/README.md](configs/train/p3/README.md).
 

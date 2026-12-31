@@ -10,10 +10,10 @@
     :root { --panel: rgba(18,22,27,.88); --text: #e9ecef; --muted: #9aa4ae; --accent: #f0b35a; --ok: #8fd19e; --line: #2c333b; }
     html, body, #viewer { margin: 0; width: 100%; height: 100%; background: #14181d; color: var(--text);
                           font: 13px/1.45 system-ui, -apple-system, Segoe UI, sans-serif; }
-    #panel { position: absolute; top: 12px; left: 12px; z-index: 2; width: 280px; max-width: calc(100vw - 48px);
+    #panel { position: absolute; top: 12px; left: 12px; z-index: 2; width: 280px; max-width: calc(100vw - 48px); max-height: calc(100vh - 50px); overflow-y: auto;
              background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; }
     h1 { font-size: 15px; margin: 0 0 2px; } .sub { color: var(--muted); font-size: 12px; margin-bottom: 10px; }
-    .row { display: flex; gap: 6px; margin: 6px 0; } select, input[type=text] { flex: 1; min-width: 0; background: #0f1317;
+    .row { display: flex; gap: 6px; margin: 6px 0; } select, input[type=text], input[type=number] { flex: 1; min-width: 0; background: #0f1317;
            color: var(--text); border: 1px solid var(--line); border-radius: 4px; padding: 4px 6px; font: inherit; }
     button { background: var(--accent); color: #1b1b1b; border: 0; border-radius: 4px; padding: 4px 10px; font-weight: 600; cursor: pointer; }
     button:disabled { opacity: .5; cursor: wait; }
@@ -28,6 +28,10 @@
     .ramp { display: flex; } .ramp span { flex: 1; text-align: center; padding: 2px 0; color: #1b1b1b; font-variant-numeric: tabular-nums; }
     .flood { display: flex; gap: 10px; align-items: center; } .flood i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 4px; vertical-align: -1px; }
     #attr { color: var(--muted); font-size: 10px; margin-top: 6px; }
+    #upload { border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); margin: 8px 0; padding: 6px 0; }
+    #upload p { color: var(--muted); font-size: 11px; margin: 4px 0; } #upload input[type=file] { flex: 1; min-width: 0; font: inherit; }
+    #upload label { grid-template-columns: 92px 1fr; }
+    #warning { color: var(--accent); font-size: 11px; margin-top: 6px; }
     summary { cursor: pointer; } summary h1 { display: inline; }
     #panel .sub { margin-top: 2px; } #panel:not([open]) { width: auto; }
     [hidden] { display: none !important; }
@@ -48,6 +52,12 @@
   <div class="row" id="demoRow" hidden>
     <select id="demo" aria-label="Demo tile"></select>
   </div>
+  <form id="upload" hidden>
+    <div class="row"><input id="file" type="file" accept=".png,.jpg,.jpeg,.webp,.tif,.tiff" aria-label="Satellite image" required></div>
+    <label>Pixel size (m) <input id="gsd" type="number" min="0.05" max="2" step="any" placeholder="e.g. 0.3; blank for GeoTIFF"></label>
+    <div class="row"><button id="predict">Build 3D from my image</button></div>
+    <p>Runs in your browser, so the image isn't uploaded anywhere. The first run downloads a 36–51 MB model.</p>
+  </form>
   <label>Rise <input id="rise" type="range" min="0" max="1" step="0.01" value="1"><span id="riseVal"></span></label>
   <label>Sun (UTC h) <input id="hour" type="range" min="0" max="23.75" step="0.25" value="5"><span id="hourVal"></span></label>
   <label>Flood (m) <input id="flood" type="range" min="0" max="12" step="0.5" value="0"><span id="floodVal"></span></label>
@@ -58,6 +68,7 @@
     <div class="flood"><span><i style="background:#d0453a"></i>submerged</span><span><i style="background:#e88a35"></i>lower floors wet</span><span><i style="background:#3d8fe0"></i>water</span></div>
   </div>
   <div id="msg"></div>
+  <div id="warning" hidden>The model learned from low-rise US cities. Heights elsewhere, and of tall buildings, can be far off. Buildings are outlined from the height map, so trees can show up as buildings.</div>
   <div id="note">Heights are model estimates. Flood view is illustrative only, not a hydraulic simulation.</div>
   <div id="attr"></div>
 </details>
@@ -109,6 +120,7 @@
   }
 
   async function show(geojson) {
+    el("warning").hidden = true;
     viewer.dataSources.removeAll();
     if (state.imagery) viewer.imageryLayers.remove(state.imagery);
     if (state.water) viewer.entities.remove(state.water);
@@ -150,6 +162,7 @@
       } });
     }
     // Start the sun at ~10:30 local solar time for this tile (UTC hour = 10.5 - lon/15).
+    if (!b && !state.buildings.length) return applyHeights();
     const lon = b ? (b[0] + b[2]) / 2 : Cesium.Math.toDegrees(
       Cesium.Cartographic.fromCartesian(state.buildings[0].polygon.hierarchy.getValue().positions[0]).longitude);
     el("hour").value = (((10.5 - lon / 15) % 24) + 24) % 24;
@@ -159,7 +172,9 @@
     const portrait = Math.max(1, 0.75 * viewer.canvas.clientHeight / viewer.canvas.clientWidth);
     // Frame the whole tile: range ~ 1.1x its diagonal (0 lets Cesium zoom onto the buildings only).
     const range = b ? 1.1 * portrait * Cesium.Cartesian3.distance(Cesium.Cartesian3.fromDegrees(b[0], b[1]), Cesium.Cartesian3.fromDegrees(b[2], b[3])) : 0;
-    await viewer.flyTo(ds, { duration: 0, offset: new Cesium.HeadingPitchRange(Cesium.Math.toRadians(25), Cesium.Math.toRadians(-38), range) });
+    const offset = new Cesium.HeadingPitchRange(Cesium.Math.toRadians(25), Cesium.Math.toRadians(-38), range);
+    if (state.buildings.length) await viewer.flyTo(ds, { duration: 0, offset });
+    else viewer.camera.flyToBoundingSphere(Cesium.BoundingSphere.fromRectangle3D(Cesium.Rectangle.fromDegrees(...b)), { duration: 0, offset });
   }
 
   async function listTiles() {
@@ -196,6 +211,26 @@
     } catch (e) { msg.textContent = `Error: ${e.message}`; } finally { btn.disabled = false; }
   }
 
+  let worker, picture;
+  function buildFromUpload(event) {
+    event.preventDefault();
+    worker ??= new Worker("upload-worker.js", { type: "module" });
+    const finish = text => { el("predict").disabled = false; el("msg").textContent = text; };
+    el("predict").disabled = true;
+    worker.onerror = () => { worker = undefined; finish("Error: this browser can't run the model."); };
+    worker.onmessage = async ({ data }) => {
+      if (data.progress) { el("msg").textContent = data.progress; return; }
+      if (data.error) { finish(`Error: ${data.error}`); return; }
+      URL.revokeObjectURL(picture);
+      picture = data.geojson.metadata.image = URL.createObjectURL(data.image);
+      await show(data.geojson);
+      el("warning").hidden = false;
+      const { buildings, gsd, cropped, device, seconds } = data.geojson.metadata;
+      finish(`${buildings} buildings in ${seconds.toFixed(0)} s on your ${device} · ${+gsd.toFixed(2)} m pixels${cropped ? " · only the middle 460 m used" : ""}`);
+    };
+    worker.postMessage({ file: el("file").files[0], gsd: +el("gsd").value || null });
+  }
+
   const el = id => document.getElementById(id);
   el("rise").oninput = () => { state.rise = +el("rise").value; el("riseVal").textContent = `${Math.round(state.rise * 100)}%`; applyHeights(); };
   el("hour").oninput = () => {
@@ -208,6 +243,9 @@
   el("random").onclick = () => { const o = el("tile").options; if (o.length) { el("tile").selectedIndex = Math.floor(Math.random() * o.length); loadFromApi(); } };
   el("dataset").onchange = listTiles;
   el("demo").onchange = () => loadDemo(el("demo").value);
+  el("upload").onsubmit = buildFromUpload;
+  // The model isn't in the repo, so only offer uploads where it has been put next to this page.
+  fetch("model/height_518_int8.onnx", { method: "HEAD" }).then(r => { el("upload").hidden = !r.ok; }).catch(() => {});
   el("rise").oninput(); el("hour").oninput(); el("flood").oninput();
 
   if (STATIC) loadDemo(STATIC);

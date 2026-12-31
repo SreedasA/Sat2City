@@ -521,3 +521,21 @@ Per-building MAE: A 1.61 / 1.60 / 1.74, B 1.42 / 1.43 / 1.44. The direction is t
 **DFC19 headline.** Seed 0 was the best of the three on the tile test (B-RMSE 7.12 / 7.35 / 7.50), so the README now gives the mean: RMSE 3.26, B-RMSE 7.32, per-building MAE 1.64.
 
 **Jacksonville -> Omaha, size control (`p3_dfc19_tile_small`).** Both cities, 852 views from 36 locations. On the 261 Omaha test views: B-RMSE 2.88, bld MAE 1.59, against 3.04 / 1.61 for Jacksonville only (851 views) and 2.50 / 1.19 with all 1,997 views (2.71 / 1.23 for seed 1). **This changes the 30 Dec reading:** nearly all of the per-building drop comes from having less data, not from the unseen city. One seed each. Omaha and Jacksonville are both low-rise US cities, so this says nothing about New Delhi.
+
+## 2026-12-31 · Upload demo that runs in the browser
+
+Hugging Face now asks for a paid plan to create Docker or Gradio Spaces on a CPU, so the hosted API is replaced by a page that runs the ONNX model on the visitor's own device (D20). Built and tested locally, not published yet.
+
+- **Speed**, 1024 x 1024 px tile (9 windows of 518 px) in the desktop app's browser on my laptop: about 5 s with WebGPU (FP16), 29 s on one CPU thread (INT8). Not tried on a phone, Firefox or Safari.
+- **Same answer as Python:** given the same height map, the JavaScript footprint code returns the same 36 buildings with identical heights and areas. End to end on JAX_164_008, the browser finds 34 (GPU) or 37 (CPU) buildings, Python 36.
+- **Checked by hand:** PNG, JPEG, 16-bit UTM GeoTIFF, 0.5 m pixels, a strip narrower than a window, an oversized image (cropped to the middle 460 m), an image with no buildings, broken files, a missing pixel size.
+- **Known weakness:** footprints come from thresholding the height map, so close buildings merge into one block and trees can count as buildings.
+
+**Smaller windows look better on DFC19.** All 150 tile-test views, `p2d_dfc19_tile`, FP16:
+
+| | RMSE | B-RMSE | bld MAE | bld bias |
+|---|---|---|---|---|
+| whole tile at 1022 px (as reported so far) | 3.18 | 7.12 | 1.62 | -0.43 |
+| overlapping 518 px windows | 2.86 | 5.81 | 1.49 | 0.04 |
+
+518 px is the training crop size, which may be why. One seed, and measured on the test set, so the headline numbers stay as they are until validation views and the other two seeds agree.

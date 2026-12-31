@@ -31,6 +31,9 @@ desktop.ini
 # Derived from datasets with unverified redistribution terms (see docs/DATA.md)
 web/data/
 
+# Model files for the upload demo, copied by scripts/build_space.py
+web/model/
+
 # Experiment tracking / outputs (live under S:/sat2city-data)
 mlruns/
 outputs/
