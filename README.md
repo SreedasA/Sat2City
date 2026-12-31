@@ -12,6 +12,8 @@
 
 ### [▶ Open the 3D demo](https://sreedasa.github.io/Sat2City/)
 
+**[Try it on your own image](https://huggingface.co/spaces/Sreedas/Sat2City3D)** on Hugging Face
+
 City height maps usually need LiDAR or pairs of images. I wanted to see how far one ordinary image can go. I fine-tuned Depth Anything V2-Small to predict height in metres, then turned the result into 3D buildings you can explore in the browser, with sliders for sun and water level.
 
 ## Results
